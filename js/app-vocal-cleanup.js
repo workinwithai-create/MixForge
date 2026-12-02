@@ -497,7 +497,9 @@ rebuildCorrectedMix = async function rebuildCorrectedMixWithVocalCleanup() {
   const base = await mfVocalPreviousRebuildCorrectedMix();
   const cleanup = state.vocalCleanup;
   const raw = state.stemBuffers.vocals;
-  if (!cleanup || !raw || cleanup.mode === 'preserve') return base;
+  // When vocal tuning is on, app-vocal-tune.js cleans the vocal itself, before it tunes it, and marks
+  // that here for the length of the rebuild so the same cleanup is not laid over the tuned vocal again.
+  if (!cleanup || !raw || cleanup.mode === 'preserve' || cleanup.doneBeforeTuning) return base;
   const rendered = await mfRenderVocalCleanup(raw, cleanup.analysis, cleanup.mode);
   cleanup.rendered = rendered.buffer;
   cleanup.renderStats = rendered.stats;

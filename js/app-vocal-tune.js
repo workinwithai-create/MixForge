@@ -4,11 +4,18 @@
 //
 // MixForge has the vocal as its own stem, either split out of a finished mix or brought in as stems.
 // This file tunes that stem with MixDoctor's pitch engine (js/app-pitch-engine.js) BEFORE the mix stage
-// runs, so every later step (stem repairs, vocal cleanup, sequential mixing, vocal level rides) works on
-// the tuned vocal. For the length of one rebuild the song the mix stage sees is the song as if it had
-// been sung in tune: the tuned vocal stands in for the vocal stem, and the loaded mix has its vocal
-// swapped for the tuned one (mix - vocal as it was + tuned vocal). Both are put back afterwards. Any
-// harmony is added to what the mix stage returns. The band is never touched.
+// runs, so every later step (stem repairs, sequential mixing, vocal level rides) works on the tuned
+// vocal. For the length of one rebuild the song the mix stage sees is the song as if it had been sung
+// in tune: the tuned vocal stands in for the vocal stem, and the loaded mix has its vocal swapped for
+// the tuned one (mix - vocal as it was + tuned vocal). Both are put back afterwards. Any harmony is
+// added to what the mix stage returns. The band is never touched.
+//
+// The order after the split is: vocal cleanup, then tuning, then the mix stage. If the musician chose
+// Reduce or Remove on the vocal card (app-vocal-cleanup.js), the vocal is cleaned first, at the strength
+// that cleanup's own safety checks allow, and the cleaned vocal is what gets tuned: a pitch detector
+// that hears doubles and backing vocals with the lead makes worse choices. The cleanup step further
+// down the chain is then told it has already been done, so it is not applied twice. With cleanup on
+// Preserve (its default) there is nothing to clean and the vocal is tuned as it was sung.
 //
 // Both swaps matter. The mix stage works out "everything except the vocal" as mix minus vocal stem, so
 // a tuned stem against an untuned mix leaves a ghost vocal in "everything else" and its decisions go
@@ -149,6 +156,24 @@ function mfTuneMix(base, source, lead, harmony, harmonyMix) {
   });
 }
 
+// The vocal after cleanup, at the strength the cleanup's safety checks allowed:
+// vocal as it was + (cleaned - vocal as it was) x strength, over the first `length` samples.
+// Arrays of Float32Array in, new arrays out. Pure.
+function mfTuneCleanedVocal(raw, cleaned, strength, length = Infinity) {
+  return raw.map((channel, c) => {
+    const out = Float32Array.from(channel), tidy = cleaned[Math.min(c, cleaned.length - 1)];
+    const n = Math.min(out.length, tidy.length, length);
+    if (strength) for (let i = 0; i < n; i++) out[i] += (tidy[i] - out[i]) * strength;
+    return out;
+  });
+}
+
+// How strongly a cleanup was let through, from the figures its safety check reports. Pure.
+function mfTuneCleanupStrength(metrics, mode) {
+  if (metrics && Number.isFinite(metrics.appliedScale)) return metrics.appliedScale;
+  return (mode === 'remove' ? 1 : 0.9) * (metrics?.limitedByRegressionGuard ? 0.5 : 1);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Page wiring. Nothing below runs in the tests.
 // ---------------------------------------------------------------------------------------------------
@@ -189,6 +214,25 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
     return state.stemBuffers?.vocals || null;
   }
 
+  // Vocal cleanup comes before tuning. When the musician has chosen Reduce or Remove on the vocal card,
+  // clean the vocal here exactly as the cleanup step would (same render, same safety checks against the
+  // whole mix) and hand back the cleaned vocal to tune. Null when there is nothing to clean.
+  async function cleanedFirst(raw, show) {
+    const cleanup = state.vocalCleanup;
+    if (!cleanup?.analysis || !cleanup.mode || cleanup.mode === 'preserve' || !state.original) return null;
+    if (typeof mfRenderVocalCleanup !== 'function' || typeof mfVocalMixCleanup !== 'function') return null;
+    if (show) await show('Cleaning the vocal', 0);
+    const mode = cleanup.mode;
+    const rendered = await mfRenderVocalCleanup(raw, cleanup.analysis, mode);
+    const checked = mfVocalMixCleanup(state.original, raw, rendered.buffer, mode);
+    const strength = mfTuneCleanupStrength(checked.metrics, mode);
+    const length = Math.min(state.original.length, raw.length, rendered.buffer.length);
+    return {
+      cleanup, mode, strength, rendered, metrics: checked.metrics,
+      chs: mfTuneCleanedVocal(channelsOf(raw), channelsOf(rendered.buffer), strength, length),
+    };
+  }
+
   const previousRebuild = rebuildCorrectedMix;
   rebuildCorrectedMix = async function rebuildCorrectedMixWithVocalTune() {
     const t = current();
@@ -205,31 +249,41 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
       if (typeof setStatus === 'function') setStatus('rebuildStatus', `${label}… ${Math.round(fraction * 100)}%`, 'busy');
       await breathe();
     };
-    const src = channelsOf(raw);
+    const sung = channelsOf(raw);
+    const pre = await cleanedFirst(raw, show); // cleanup first, then tuning
+    const src = pre ? pre.chs : sung;
     const result = await mfTuneVocal(MFPitch, src, raw.sampleRate, settings, show);
     let base;
-    if (result.lead === src) {
-      base = await previousRebuild(); // harmony only: the lead is as it was sung
+    if (result.lead === src && !pre) {
+      base = await previousRebuild(); // harmony only, nothing to clean: the lead is as it was sung
     } else {
-      // The mix stage runs on the song as if it had been sung in tune. Everything is put back whatever happens.
+      // The mix stage runs on the song as if it had been sung clean and in tune. Everything is put back whatever happens.
       const original = state.original;
-      const tunedOriginal = bufferFrom(mfTuneMix(channelsOf(original), src, result.lead, null, 0), original.sampleRate);
+      const tunedOriginal = bufferFrom(mfTuneMix(channelsOf(original), sung, result.lead, null, 0), original.sampleRate);
       // Still the same song to anything that keeps settings per song while the swap is in place.
       (globalThis.mixForgeSongAliases = globalThis.mixForgeSongAliases || new WeakMap()).set(tunedOriginal, original);
       stems.vocals = bufferFrom(result.lead, raw.sampleRate);
       state.original = tunedOriginal;
+      if (pre) {
+        // What the cleanup step would have recorded, and the mark that stops it running a second time.
+        pre.cleanup.rendered = pre.rendered.buffer;
+        pre.cleanup.renderStats = pre.rendered.stats;
+        pre.cleanup.appliedMetrics = pre.metrics;
+        pre.cleanup.doneBeforeTuning = true;
+      }
       try {
         base = await previousRebuild();
       } finally {
         stems.vocals = raw;
         if (state.original === tunedOriginal) state.original = original;
+        if (pre) delete pre.cleanup.doneBeforeTuning;
       }
     }
     // The lead is already in place; add the harmony on top.
     const mixed = result.harmony
       ? bufferFrom(mfTuneMix(channelsOf(base), src, src, result.harmony, settings.harmonyMix), base.sampleRate)
       : base;
-    t.applied = { settings, stats: result.stats };
+    t.applied = { settings, stats: result.stats, cleanedFirst: pre ? { mode: pre.mode, strength: pre.strength } : null };
     if (typeof forensicState !== 'undefined' && typeof measureBuffer === 'function') {
       // Keep the whole-mix change figures describing the mix that is actually handed on.
       const before = measureBuffer(state.original), after = measureBuffer(mixed);
@@ -245,6 +299,8 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
   // For the Mix and master run: what tuning is in the mix (for its receipt), and its part of the key a
   // saved master is filed under.
   globalThis.mixForgeVocalTuneApplied = () => (tune.applied ? {
+    // The cleanup that ran on the vocal before it was tuned, if any (strength 0: its safety check held it back).
+    cleanedFirst: tune.applied.cleanedFirst ? { mode: tune.applied.cleanedFirst.mode, strength: Number(tune.applied.cleanedFirst.strength.toFixed(3)) } : null,
     snapToKey: tune.applied.stats.snapped ? { key: tune.applied.settings.key, scale: tune.applied.settings.scale, strength: tune.applied.settings.strength,
       shareOfVocalMoved: Number(tune.applied.stats.movedShare.toFixed(3)), averageCents: Number(tune.applied.stats.averageCents.toFixed(1)) } : null,
     pitchShiftSemitones: tune.applied.stats.shifted || 0,
@@ -265,6 +321,15 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
     } else if (!mfTuneActive(t.settings)) say('Everything is off. The vocal is left as it was sung.');
     else say('Ready. Preview it on its own, or rebuild the mix to hear it in the song.');
     paint();
+  }
+
+  // One short sentence on the cleanup that ran before tuning; empty when none did.
+  function cleanedNote(first) {
+    if (!first) return '';
+    const label = (typeof MF_VOCAL_CLEANUP_MODES !== 'undefined' && MF_VOCAL_CLEANUP_MODES[first.mode]?.label) || first.mode;
+    return first.strength
+      ? `Vocal cleanup (${label}) ran first. `
+      : `Vocal cleanup (${label}) was held back by its own safety check, so the vocal was tuned as it was sung. `;
   }
 
   function say(message, kind = '') {
@@ -327,17 +392,19 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
       if (!source) return;
       preview.disabled = true;
       try {
-        const result = await mfTuneVocal(MFPitch, channelsOf(source), source.sampleRate, t.settings, async (label, f) => { say(`${label}… ${Math.round(f * 100)}%`, 'busy'); await breathe(); });
+        const show = async (label, f) => { say(`${label}… ${Math.round(f * 100)}%`, 'busy'); await breathe(); };
+        const pre = await cleanedFirst(source, show);
+        const result = await mfTuneVocal(MFPitch, pre ? pre.chs : channelsOf(source), source.sampleRate, t.settings, show);
         const silent = channelsOf(source).map((d) => new Float32Array(d.length));
-        // The vocal alone, as the mix will get it: tuned lead plus harmony.
+        // The vocal alone, as the mix will get it: cleaned if cleanup is on, then tuned, plus harmony.
         const solo = mfTuneMix(silent, silent, result.lead, result.harmony, t.settings.harmonyMix);
         const blob = await encodeWav(bufferFrom(solo, source.sampleRate), 16);
         if (tune.previewUrl) URL.revokeObjectURL(tune.previewUrl);
         tune.previewUrl = URL.createObjectURL(blob);
         player.src = tune.previewUrl; player.hidden = false;
-        say(result.stats.snapped
+        say(`${cleanedNote(pre)}${result.stats.snapped
           ? `Snap moved ${Math.round(result.stats.movedShare * 100)}% of the vocal, ${Math.round(result.stats.averageCents)} cents on average. Listen for warble before you rebuild.`
-          : 'Preview ready. Listen for warble before you rebuild.', 'ok');
+          : 'Preview ready. Listen for warble before you rebuild.'}`, 'ok');
       } catch (error) {
         console.error(error); say(`Could not tune the vocal: ${error.message}`, 'error');
       } finally { preview.disabled = false; }
@@ -363,7 +430,7 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
     $('vocalTunePreviewBtn').disabled = !mfTuneActive(s);
     const a = t.applied;
     $('vocalTuneApplied').textContent = a
-      ? `In the rebuilt mix now: ${[
+      ? `${cleanedNote(a.cleanedFirst)}In the rebuilt mix now: ${[
         a.stats.snapped ? `snap to ${a.settings.key} ${a.settings.scale} at ${Math.round(a.settings.strength * 100)}% (moved ${Math.round(a.stats.movedShare * 100)}% of the vocal, ${Math.round(a.stats.averageCents)} cents on average)` : '',
         a.stats.shifted ? `pitch shift ${a.stats.shifted > 0 ? '+' : ''}${a.stats.shifted} semitones` : '',
         a.stats.harmony ? `harmony at ${Math.round(a.settings.harmonyMix * 100)}%` : '',
@@ -386,4 +453,4 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { MF_TUNE_DEFAULTS, mfTuneActive, mfTuneRunKey, mfTuneHarmonyCurve, mfTuneVocal, mfTuneMix };
+if (typeof module !== 'undefined') module.exports = { MF_TUNE_DEFAULTS, mfTuneActive, mfTuneRunKey, mfTuneHarmonyCurve, mfTuneVocal, mfTuneMix, mfTuneCleanedVocal, mfTuneCleanupStrength };
