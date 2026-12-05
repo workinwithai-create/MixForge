@@ -4,6 +4,7 @@
 // so the same code runs in the browser and in the Node smoke test.
 (() => {
   const STEM_ORDER = ['vocals', 'drums', 'bass', 'other'];
+  const MIXER_RANK_ORDER = ['lead-vocal', 'back-vocal', 'vocals', 'drums', 'bass', 'guitar', 'keys', 'other'];
   const SAFE_PEAK = 0.891; // −1 dBFS: room for MixForge's master stage, and no clipping in the saved WAV.
 
   const dbToGain = (db) => Math.pow(10, db / 20);
@@ -20,8 +21,8 @@
       if (!seen || String(asset.createdAt || '') > String(seen.createdAt || '')) newest.set(name, asset);
     }
     const rank = (name) => {
-      const i = STEM_ORDER.indexOf(name);
-      return i === -1 ? STEM_ORDER.length : i;
+      const i = MIXER_RANK_ORDER.indexOf(name);
+      return i === -1 ? MIXER_RANK_ORDER.length : i;
     };
     return [...newest.entries()]
       .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))

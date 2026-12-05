@@ -15,4 +15,14 @@ assert.equal(candidate.getChannelData(0)[49],mix.getChannelData(0)[49]);
 assert.ok(Math.abs(mix.getChannelData(0)[25]-.4)<1e-6);
 ctx.fixed=make(new Float32Array(48));
 assert.throws(()=>vm.runInContext('mfStemRegionMixDelta(mix,raw,fixed,{start:2,end:3})',ctx),/timing/);
-console.log('Stem-region preview: immutable source, bounded delta and timing guard passed');
+const verification = await vm.runInContext(`mfVerifyRegionRepair(
+  {sampleRate:10,length:50,numberOfChannels:1,getChannelData:()=>new Float32Array(50).fill(0.4)},
+  {sampleRate:10,length:50,numberOfChannels:1,getChannelData:()=>new Float32Array(50).fill(0.2)},
+  {stem:{sampleRate:10,length:50,numberOfChannels:1,getChannelData:()=>new Float32Array(50).fill(0.1)},
+   mix:{sampleRate:10,length:50,numberOfChannels:1,getChannelData:()=>new Float32Array(50).fill(0.3)}},
+  {type:'low_mid_congestion',safety:'safe'}
+)`, ctx);
+assert.equal(verification.verified, true);
+const blocked = await vm.runInContext(`mfVerifyRegionRepair(mix, raw, {stem:raw, mix}, {type:'clipping', safety:'blocked'})`, ctx);
+assert.equal(blocked.verified, false);
+console.log('Stem-region preview: immutable source, bounded delta, timing guard, and verification passed');

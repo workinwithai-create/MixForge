@@ -15,10 +15,12 @@ function make(fn) {
 }
 context.inputs={
   bass: make(t=>.35*Math.sin(2*Math.PI*40*t)),
-  'lead-vocal':make(t=>t>=3&&t<4.5?Math.sign(Math.sin(2*Math.PI*440*t)):.12*Math.sin(2*Math.PI*440*t)),
+  guitar: make(t=>t>=2&&t<5?.32*(Math.sin(2*Math.PI*320*t)+0.5*Math.sin(2*Math.PI*2800*t)):0.02*Math.sin(2*Math.PI*320*t)),
+  'lead-vocal':make(t=>t>=3&&t<4.5?Math.sign(Math.sin(2*Math.PI*440*t)):t>=2&&t<5?.14*Math.sin(2*Math.PI*440*t):.05*Math.sin(2*Math.PI*440*t)),
 };
 const findings=await vm.runInContext('mfAnalyzeSeparatedTrackRegions(inputs)',context);
 assert.ok(findings.some(x=>x.stem==='lead-vocal'&&x.type==='clipping'&&x.start<4.5&&x.end>3&&x.safety==='blocked'));
 assert.ok(findings.filter(x=>x.stem==='bass'&&x.type==='sub_bass_heavy').every(x=>x.safety==='review'));
+assert.ok(findings.some(x=>x.stem==='guitar'&&(x.type==='vocal_masking'||x.type==='low_mid_congestion')&&x.start<5&&x.end>1.5));
 assert.ok(findings.every(x=>!x.defaultSelected&&x.requiresAudition));
-console.log('Source-local timeline candidate passed synthetic clipping and approval checks');
+console.log('Source-local timeline candidate passed synthetic clipping, cross-stem masking and approval checks');

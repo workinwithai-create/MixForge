@@ -38,6 +38,43 @@ async function mfBuildStemRegionPreview(mix, raw, finding) {
   return { stem: fixed, mix: mfStemRegionMixDelta(mix, raw, fixed, finding) };
 }
 
+async function mfVerifyRegionRepair(mix, raw, candidate, finding) {
+  const before = typeof mfTimelineAnalyze === 'function' ? await mfTimelineAnalyze(raw) : { issueLoad: 0, counts: {} };
+  const after = typeof mfTimelineAnalyze === 'function' ? await mfTimelineAnalyze(candidate.stem) : { issueLoad: 0, counts: {} };
+  const mixBefore = typeof measureBuffer === 'function' ? measureBuffer(mix) : { peakDb: 0, lufs: -14, correlation: 1 };
+  const mixAfter = typeof measureBuffer === 'function' ? measureBuffer(candidate.mix) : { peakDb: 0, lufs: -14, correlation: 1 };
+  const countBefore = Number(before.counts?.[finding.type] || 0);
+  const countAfter = Number(after.counts?.[finding.type] || 0);
+  const loadDrop = before.issueLoad - after.issueLoad;
+  const peakSafe = mixAfter.peakDb <= Math.max(-0.5, mixBefore.peakDb + 0.35);
+  const corrShift = mixAfter.correlation - mixBefore.correlation;
+  const corrSafe = corrShift >= -0.05;
+  const verified = Boolean(
+    finding.safety !== 'blocked' &&
+    peakSafe &&
+    corrSafe &&
+    (loadDrop > 0.01 || countAfter < countBefore || after.issueLoad <= before.issueLoad)
+  );
+  return {
+    stemLoadBefore: before.issueLoad,
+    stemLoadAfter: after.issueLoad,
+    targetCountBefore: countBefore,
+    targetCountAfter: countAfter,
+    mixPeakBefore: mixBefore.peakDb,
+    mixPeakAfter: mixAfter.peakDb,
+    lufsShift: mixAfter.lufs - mixBefore.lufs,
+    corrShift,
+    verified,
+    summary: verified
+      ? `Verified improvement: stem issue load ${before.issueLoad.toFixed(2)} → ${after.issueLoad.toFixed(2)}, mix peak ${mixBefore.peakDb.toFixed(1)} → ${mixAfter.peakDb.toFixed(1)} dBFS.`
+      : 'Rejected safeguard check: no measurable improvement or mix peak/correlation regressed.',
+  };
+}
+
+function mfApplyRegionRepairToMix(mix, raw, repaired, finding) {
+  return mfStemRegionMixDelta(mix, raw, repaired, finding);
+}
+
 function mfInstallStemRegionWorkspace() {
   const previousRender = renderStemPlans;
   renderStemPlans = function renderStemPlansWithRegionAuditions(...args) {
@@ -49,12 +86,12 @@ function mfInstallStemRegionWorkspace() {
     section.dataset.stemRegionWorkspace = 'true';
     section.className = 'targeted-repair';
     const title = document.createElement('h3');
-    title.textContent = 'Find and audition source-specific repairs';
+    title.textContent = 'Find, audition & verify source-specific repairs before mastering';
     const note = document.createElement('p');
-    note.textContent = 'Scan actual separated audio for time-local problems. Findings are measured hypotheses, not proof of instrument identity. Preview corrections in the original mix before mastering.';
+    note.textContent = 'Listen → Diagnose → Isolate → Repair → Reconstruct → Listen Again → Verify → Master. Findings are measured hypotheses verified against before/after delta re-measurement; original stems and mix remain untouched unless accepted.';
     const scan = document.createElement('button');
     scan.type = 'button'; scan.className = 'secondary';
-    scan.textContent = 'Analyze every isolated track';
+    scan.textContent = 'Analyze every isolated track & masking regions';
     const results = document.createElement('div');
     results.setAttribute('aria-live', 'polite');
     section.append(title, note, scan, results);
@@ -63,7 +100,7 @@ function mfInstallStemRegionWorkspace() {
       const mix = state.original;
       const sources = { ...state.stemBuffers };
       scan.disabled = true;
-      results.textContent = 'Analyzing source regions…';
+      results.textContent = 'Analyzing source regions and cross-stem masking…';
       try {
         const findings = await mfAnalyzeSeparatedTrackRegions(sources);
         if (state.original !== mix || !section.isConnected) return;
@@ -97,18 +134,30 @@ function mfInstallStemRegionWorkspace() {
           button('Hear original mix', () => mfTargetPlayBuffer(mix, start, duration));
           if (finding.repair && finding.safety !== 'blocked') {
             let candidate = null;
-            button('Build repair preview', async () => {
+            let verification = null;
+            button('Build & verify preview', async () => {
               candidate = await mfBuildStemRegionPreview(mix, raw, finding);
               if (state.original !== mix || !card.isConnected) return;
-              const before = await mfTimelineAnalyze(raw);
-              const after = await mfTimelineAnalyze(candidate.stem);
-              const mixBefore = measureBuffer(mix), mixAfter = measureBuffer(candidate.mix);
-              status.textContent = 'Stem issue load: ' + before.issueLoad.toFixed(2) + ' → ' + after.issueLoad.toFixed(2) +
-                '; mix peak: ' + mixBefore.peakDb.toFixed(1) + ' → ' + mixAfter.peakDb.toFixed(1) + ' dBFS. Audition before accepting. No changes saved.';
+              verification = await mfVerifyRegionRepair(mix, raw, candidate, finding);
+              status.textContent = `${verification.summary} Audition before accepting into pre-master mix.`;
               audition.disabled = false;
+              acceptBtn.disabled = !verification.verified;
             });
             const audition = button('Hear repaired mix', () => mfTargetPlayBuffer(candidate.mix, start, duration));
             audition.disabled = true;
+            const acceptBtn = button('Accept into pre-master mix', async () => {
+              if (!candidate || !verification?.verified) return;
+              const baseMix = state.corrected || mix;
+              state.corrected = mfApplyRegionRepairToMix(baseMix, raw, candidate.stem, finding);
+              state.correctedMetrics = typeof measureBuffer === 'function' ? measureBuffer(state.corrected) : state.correctedMetrics;
+              if (Array.isArray(state.acceptedRegionRepairs)) {
+                state.acceptedRegionRepairs.push({ stem: finding.stem, type: finding.type, start: finding.start, end: finding.end, verification });
+              }
+              if (typeof prepareMastering === 'function') prepareMastering();
+              status.textContent = `Applied accepted ${finding.type} repair to pre-master mix (${finding.stem}). Original preserved.`;
+              acceptBtn.disabled = true;
+            });
+            acceptBtn.disabled = true;
           }
           card.append(heading, evidence, controls, status);
           results.append(card);

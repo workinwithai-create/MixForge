@@ -1,6 +1,8 @@
 const DEMUCS_STEMS = new Set(["vocals", "bass", "drums", "other"]);
+const MEGA53_STEMS = new Set(["vocals", "lead-vocal", "back-vocal", "bass", "drums", "guitar", "keys", "other"]);
 const STEM_ALIASES: Record<string, string> = { guitars: "other", keys: "other" };
-const SUPPORTED_ENGINES = new Set(["demucs", "melband", "auto"]);
+const MEGA53_ALIASES: Record<string, string> = { guitars: "guitar" };
+const SUPPORTED_ENGINES = new Set(["demucs", "melband", "auto", "mega53"]);
 const SUPPORTED_MODES = new Set(["fast", "quality", "forensic", "hq"]);
 const HUB_ENTITLEMENTS_URL = "https://workinwithai.com/api/entitlements/me";
 const MIX_ORIGIN = "https://mixforge.workinwithai.com";
@@ -59,8 +61,27 @@ async function verifyPaidAccess(req: Request) {
   }
 }
 
-function safeStems(value: unknown) {
+function safeStems(value: unknown, engine = "demucs") {
   if (!Array.isArray(value)) return [];
+  if (engine === "mega53") {
+    const stems: string[] = [];
+    for (const raw of value) {
+      if (typeof raw !== "string") continue;
+      const actual = MEGA53_ALIASES[raw] || raw;
+      if (!MEGA53_STEMS.has(actual) || stems.includes(actual)) continue;
+      stems.push(actual);
+    }
+    if (stems.includes("vocals") && (stems.includes("lead-vocal") || stems.includes("back-vocal"))) {
+      throw new Error("Choose aggregate vocals OR lead-vocal/back-vocal, not both");
+    }
+    if (stems.includes("other")) {
+      const hasFullVocals = stems.includes("vocals") || (stems.includes("lead-vocal") && stems.includes("back-vocal"));
+      if (!stems.includes("bass") || !stems.includes("drums") || !hasFullVocals) {
+        throw new Error("Mega 53 residual other requires bass, drums, and complete vocal selection");
+      }
+    }
+    return stems.slice(0, 7);
+  }
   const stems: string[] = [];
   for (const raw of value) {
     if (typeof raw !== "string") continue;
@@ -295,11 +316,11 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json();
     const action = body?.action === "status" ? "status" : "start";
-    const stems = safeStems(body?.stems);
+    const engine = safeEngine(body?.engine);
+    const stems = safeStems(body?.stems, engine);
     if (!stems.length) throw new Error("At least one valid stem is required");
     storagePath = String(body?.storagePath || "");
     if (action === "start") {
-      const engine = safeEngine(body?.engine);
       const mode = safeMode(body?.mode);
       const started = await startRunPodJob(req, storagePath, stems, engine, mode);
       return response(req, 200, {

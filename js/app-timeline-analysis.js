@@ -48,6 +48,24 @@ const MF_TIMELINE_TYPES = Object.freeze({
     weight: 2,
     message: 'This section falls well below the song’s typical short-term level.',
   },
+  vocal_masking: {
+    label: 'Cross-stem masking against vocal',
+    severity: 'medium',
+    weight: 2,
+    message: 'Accompaniment midrange energy competes with active lead vocal presence here.',
+  },
+  low_mid_congestion: {
+    label: 'Localized low-mid buildup',
+    severity: 'medium',
+    weight: 2,
+    message: '250–500 Hz boxiness builds up over the upper midrange in this window.',
+  },
+  excessive_ambience: {
+    label: 'Wide low-mid ambience smear',
+    severity: 'low',
+    weight: 1,
+    message: 'Wide stereo energy overlaps low-mid congestion; may be intentional FX or room bleed.',
+  },
 });
 
 function mfTimelineClamp(value, minimum, maximum) {
