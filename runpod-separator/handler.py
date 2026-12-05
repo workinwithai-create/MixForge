@@ -1,4 +1,5 @@
 import os
+import json
 import shutil
 import subprocess
 import tempfile
@@ -215,12 +216,18 @@ def handler(job):
 
         files, models, model_provenance, stem_sources = {}, {}, {}, {}
         if engine == "mega53":
-            files = mega53.separate(source, workspace / "mega53-out", requested)
+            drum_reference = None
+            if "drums" in requested:
+                drum_files, drum_model = run_demucs(source, workspace / "mega53-drums", ["drums"])
+                drum_reference = drum_files["drums"]
+                models["drums"] = drum_model
+            files = mega53.separate(source, workspace / "mega53-out", requested, drum_reference)
+            calibration = json.loads((workspace / "mega53-out" / "calibration.json").read_text())
             models["mega53"] = "mvsep-mega53-v1"
             model_provenance["mega53"] = {"checkpointSha256": mega53.CHECKPOINT_SHA256,
                                           "configSha256": mega53.CONFIG_SHA256,
-                                          "upstreamCommit": mega53.UPSTREAM_COMMIT}
-            stem_sources.update({stem: "residual" if stem == "other" else "mega53" for stem in requested})
+                                          "upstreamCommit": mega53.UPSTREAM_COMMIT, "calibration": calibration, "chunkSize": 441000, "amp": True}
+            stem_sources.update({stem: "residual" if stem == "other" else "demucs" if stem == "drums" and drum_reference else "mega53" for stem in requested})
         elif engine == "melband":
             vocals, melband_model = run_melband_vocals(source, workspace / "melband-out")
             files["vocals"] = vocals

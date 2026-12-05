@@ -47,36 +47,25 @@ def residual(source, inputs, destination):
                     "-c:a", "pcm_f32le", str(destination)])
     subprocess.run(command, check=True, timeout=180)
 
-def separate(source, output_dir, stems):
+def separate(source, output_dir, stems, drum_reference=None):
     stems = validate_requested(stems)
     root = Path(os.environ.get("MEGA53_ROOT", "/opt/mega53"))
     assets = Path(os.environ.get("MEGA53_ASSETS", "/opt/mega53-assets"))
     config, checkpoint = assets / CONFIG, assets / CHECKPOINT
     verify_asset(config, CONFIG_SHA256)
     verify_asset(checkpoint, CHECKPOINT_SHA256)
-    input_dir = output_dir / "input"
-    raw_dir = output_dir / "raw"
-    input_dir.mkdir(parents=True)
-    raw_dir.mkdir()
-    staged = input_dir / "source.wav"
-    shutil.copy2(source, staged)
+    output_dir.mkdir(parents=True)
     python = os.environ.get("MEGA53_PYTHON", "/opt/mega53-venv/bin/python")
-    subprocess.run([python, str(root / "inference.py"),
-                    "--model_type", "bs_roformer", "--config_path", str(config),
-                    "--start_check_point", str(checkpoint), "--input_folder", str(input_dir),
-                    "--store_dir", str(raw_dir), "--pcm_type", "FLOAT",
-                    "--filename_template", "{instr}"], cwd=root, check=True, timeout=1800)
+    command = [python, str(Path(__file__).with_name("mega53_infer.py")),
+               "--root", str(root), "--config", str(config), "--checkpoint", str(checkpoint),
+               "--source", str(source), "--output", str(output_dir), "--stems", *stems]
+    if drum_reference:
+        command += ["--drums", str(drum_reference)]
+    subprocess.run(command, cwd=root, check=True, timeout=1800)
     outputs = {}
     for stem in stems:
-        if stem == "other":
-            continue
-        path = raw_dir / (STEM_HEADS[stem] + ".wav")
+        path = output_dir / (stem + ".wav")
         if not path.is_file() or path.stat().st_size <= 44:
             raise RuntimeError(f"Missing Mega 53 output: {stem}")
         outputs[stem] = path
-    if "other" in stems:
-        path = output_dir / "other.wav"
-        residual(source, list(outputs.values()), path)
-        outputs["other"] = path
     return outputs
-

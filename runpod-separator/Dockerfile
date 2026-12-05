@@ -57,5 +57,6 @@ RUN if [ "$PRELOAD_MEGA53" = "true" ]; then \
 
 COPY runpod-separator/handler.py ./handler.py
 COPY runpod-separator/mega53.py ./mega53.py
+COPY runpod-separator/mega53_infer.py ./mega53_infer.py
 
 CMD ["python", "-u", "handler.py"]
