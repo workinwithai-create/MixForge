@@ -21,6 +21,7 @@ ENV ENABLE_MELBAND=false \
     MEGA53_ROOT=/opt/mega53 \
     MEGA53_ASSETS=/opt/mega53-assets \
     MEGA53_PYTHON=/opt/mega53-venv/bin/python \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
     MIXFORGE_SEPARATOR_REVISION=${BUILD_REVISION}
 
 RUN apt-get update \
@@ -47,12 +48,13 @@ RUN if [ "$PRELOAD_MEGA53" = "true" ]; then \
       && python -m venv --system-site-packages /opt/mega53-venv \
       && "$MEGA53_PYTHON" -m pip install --no-cache-dir \
            pyyaml==6.0.2 ml-collections==0.1.1 omegaconf==2.3.0 einops==0.8.0 \
-           beartype==0.19.0 rotary-embedding-torch==0.8.6 soundfile==0.12.1 scipy==1.14.1 tqdm==4.67.1 \
+           beartype==0.19.0 rotary-embedding-torch==0.8.6 soundfile==0.12.1 scipy==1.14.1 tqdm==4.67.1 librosa==0.10.2.post1 \
       && mkdir -p "$MEGA53_ASSETS" \
       && curl -fsSL -o "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems.yaml" "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21/mvsep_mega_model_bs_roformer_53_stems.yaml" \
       && curl -fsSL -o "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" \
       && test "$(sha256sum "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems.yaml" | awk '{print $1}')" = "$MEGA53_CONFIG_SHA256" \
-      && test "$(sha256sum "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" | awk '{print $1}')" = "$MEGA53_CHECKPOINT_SHA256"; \
+      && test "$(sha256sum "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" | awk '{print $1}')" = "$MEGA53_CHECKPOINT_SHA256" \
+      && PYTHONPATH="$MEGA53_ROOT" "$MEGA53_PYTHON" -c "from models.bs_roformer import BSRoformer; from utils.model_utils import demix; from utils.settings import get_model_from_config; print('Mega53 runtime import OK')"; \
     fi
 
 COPY runpod-separator/handler.py ./handler.py
