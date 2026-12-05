@@ -29,7 +29,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY runpod-separator/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir --retries 8 --timeout 120 -r requirements.txt \
     && python -m demucs --help >/dev/null \
     && melband-roformer-infer --help >/dev/null \
     && melband-roformer-download --help >/dev/null
@@ -46,12 +46,12 @@ RUN if [ "$PRELOAD_MEGA53" = "true" ]; then \
       git clone https://github.com/ZFTurbo/Music-Source-Separation-Training.git "$MEGA53_ROOT" \
       && git -C "$MEGA53_ROOT" checkout "$MEGA53_UPSTREAM_COMMIT" \
       && python -m venv --system-site-packages /opt/mega53-venv \
-      && "$MEGA53_PYTHON" -m pip install --no-cache-dir \
+      && "$MEGA53_PYTHON" -m pip install --no-cache-dir --retries 8 --timeout 120 \
            pyyaml==6.0.2 ml-collections==0.1.1 omegaconf==2.3.0 einops==0.8.0 \
            beartype==0.19.0 rotary-embedding-torch==0.8.6 soundfile==0.12.1 scipy==1.14.1 tqdm==4.67.1 librosa==0.10.2.post1 \
       && mkdir -p "$MEGA53_ASSETS" \
-      && curl -fsSL -o "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems.yaml" "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21/mvsep_mega_model_bs_roformer_53_stems.yaml" \
-      && curl -fsSL -o "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" \
+      && curl -fsSL --retry 5 --retry-delay 5 -o "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems.yaml" "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21/mvsep_mega_model_bs_roformer_53_stems.yaml" \
+      && curl -fsSL --retry 5 --retry-delay 5 -o "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" \
       && test "$(sha256sum "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems.yaml" | awk '{print $1}')" = "$MEGA53_CONFIG_SHA256" \
       && test "$(sha256sum "$MEGA53_ASSETS/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt" | awk '{print $1}')" = "$MEGA53_CHECKPOINT_SHA256" \
       && PYTHONPATH="$MEGA53_ROOT" "$MEGA53_PYTHON" -c "from models.bs_roformer import BSRoformer; from utils.model_utils import demix; from utils.settings import get_model_from_config; print('Mega53 runtime import OK')"; \
