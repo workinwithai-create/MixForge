@@ -121,11 +121,16 @@ function serverCredentials() {
   return { supabaseUrl, serviceKey };
 }
 
-function runpodCredentials() {
-  const endpointId = Deno.env.get("RUNPOD_ENDPOINT_ID");
+function runpodCredentials(engine = "demucs", useCanary = false) {
   const apiKey = Deno.env.get("RUNPOD_API_KEY");
+  const canaryEndpointId = Deno.env.get("RUNPOD_CANARY_ENDPOINT_ID");
+  const canaryApiKey = Deno.env.get("RUNPOD_CANARY_API_KEY") || apiKey;
+  if ((engine === "mega53" || useCanary) && canaryEndpointId && canaryApiKey) {
+    return { endpointId: canaryEndpointId, apiKey: canaryApiKey, canary: true };
+  }
+  const endpointId = Deno.env.get("RUNPOD_ENDPOINT_ID");
   if (!endpointId || !apiKey) throw new Error("Low-cost RunPod separator is not configured yet.");
-  return { endpointId, apiKey };
+  return { endpointId, apiKey, canary: false };
 }
 
 async function clientHash(req) {
@@ -236,11 +241,37 @@ async function removePaths(paths) {
   }).catch(() => undefined);
 }
 
-async function startRunPodJob(req, storagePath, stems, engine, mode) {
+async function checkRunPodCapabilities(engine = "mega53", useCanary = false) {
+  const { endpointId, apiKey, canary } = runpodCredentials(engine, useCanary);
+  const baseUrl = `https://api.runpod.ai/v2/${encodeURIComponent(endpointId)}`;
+  const [healthRes, capRes] = await Promise.all([
+    fetch(`${baseUrl}/health`, {
+      headers: { "Authorization": `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(10000),
+    }),
+    fetch(`${baseUrl}/runsync`, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ input: { action: "capabilities" } }),
+      signal: AbortSignal.timeout(25000),
+    }),
+  ]);
+  const health = await healthRes.json().catch(() => ({}));
+  const capPayload = await capRes.json().catch(() => ({}));
+  if (!healthRes.ok) throw new Error(`RunPod health failed (${healthRes.status})`);
+  if (!capRes.ok) throw new Error(`RunPod capabilities failed (${capRes.status})`);
+  return {
+    canary,
+    health,
+    worker: capPayload?.output || capPayload,
+  };
+}
+
+async function startRunPodJob(req, storagePath, stems, engine, mode, useCanary = false) {
   if (!/^uploads\/[a-zA-Z0-9._/-]+$/.test(storagePath) || storagePath.includes("..")) {
     throw new Error("Invalid storage path");
   }
-  const { endpointId, apiKey } = runpodCredentials();
+  const { endpointId, apiKey, canary } = runpodCredentials(engine, useCanary);
   await checkUsageLimit(req, stems.length);
   const inputUrl = await signedDownloadUrl(storagePath, 3600, { retries: 7, label: "uploaded source" });
   const jobToken = crypto.randomUUID();
@@ -261,11 +292,11 @@ async function startRunPodJob(req, storagePath, stems, engine, mode) {
     await removePaths(Object.values(outputPaths));
     throw new Error(`RunPod start failed (${runRes.status}): ${run?.error || run?.message || JSON.stringify(run)}`);
   }
-  return { jobId: String(run.id), outputPaths, engine, mode };
+  return { jobId: String(run.id), outputPaths, engine, mode, canary };
 }
 
-async function runPodStatus(req, jobId, stems, outputPaths) {
-  const { endpointId, apiKey } = runpodCredentials();
+async function runPodStatus(req, jobId, stems, outputPaths, engine = "demucs", useCanary = false) {
+  const { endpointId, apiKey, canary } = runpodCredentials(engine, useCanary);
   if (!/^[a-zA-Z0-9_-]{6,200}$/.test(jobId)) throw new Error("Invalid RunPod job id");
   const statusRes = await fetch(`https://api.runpod.ai/v2/${encodeURIComponent(endpointId)}/status/${encodeURIComponent(jobId)}`, {
     headers: { "Authorization": `Bearer ${apiKey}` },
@@ -315,14 +346,19 @@ Deno.serve(async (req) => {
   let storagePath = "";
   try {
     const body = await req.json();
-    const action = body?.action === "status" ? "status" : "start";
+    const action = body?.action === "status" ? "status" : body?.action === "capabilities" ? "capabilities" : "start";
     const engine = safeEngine(body?.engine);
+    const useCanary = Boolean(body?.canary);
+    if (action === "capabilities") {
+      const cap = await checkRunPodCapabilities(engine, useCanary);
+      return response(req, 200, { ok: true, ...cap });
+    }
     const stems = safeStems(body?.stems, engine);
     if (!stems.length) throw new Error("At least one valid stem is required");
     storagePath = String(body?.storagePath || "");
     if (action === "start") {
       const mode = safeMode(body?.mode);
-      const started = await startRunPodJob(req, storagePath, stems, engine, mode);
+      const started = await startRunPodJob(req, storagePath, stems, engine, mode, useCanary);
       return response(req, 200, {
         ok: true,
         status: "QUEUED",
@@ -331,11 +367,12 @@ Deno.serve(async (req) => {
         outputPaths: started.outputPaths,
         requestedEngine: started.engine,
         mode: started.mode,
+        canary: started.canary,
       });
     }
     const jobId = String(body?.jobId || "");
     const outputPaths = body?.outputPaths && typeof body.outputPaths === "object" ? body.outputPaths : {};
-    const result = await runPodStatus(req, jobId, stems, outputPaths);
+    const result = await runPodStatus(req, jobId, stems, outputPaths, engine, useCanary);
     if (result.status === "SUCCEEDED" || result.status === "FAILED") {
       await removePaths(storagePath ? [storagePath] : []);
     }
