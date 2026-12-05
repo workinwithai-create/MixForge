@@ -33,5 +33,6 @@ RUN mkdir -p "$MELBAND_ROFORMER_MODELS_PATH" \
        fi
 
 COPY runpod-separator/handler.py ./handler.py
+COPY runpod-separator/mega53.py ./mega53.py
 
 CMD ["python", "-u", "handler.py"]

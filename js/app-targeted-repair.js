@@ -432,3 +432,29 @@ function mfTargetInstall() {
 }
 
 mfTargetInstall();
+
+// Candidate source-local diagnostic: use the existing timeline detector and
+// bounded repair library, never treat a legitimate instrument band as damage.
+async function mfAnalyzeSeparatedTrackRegions(stemBuffers, options = {}) {
+  const findings = [];
+  for (const [stem, buffer] of Object.entries(stemBuffers || {})) {
+    const analysis = await mfTimelineAnalyze(buffer, options);
+    for (const repair of mfTargetBuildPlanFromAnalysis(analysis)) {
+      const type = repair.marker.type;
+      const contextual = type === 'loudness_dip' ||
+        (type === 'sub_bass_heavy' && ['bass', 'drums', 'other'].includes(stem)) ||
+        (type === 'sibilance' && !['vocals', 'lead-vocal', 'back-vocal'].includes(stem));
+      findings.push({
+        stem, start: repair.marker.start, end: repair.marker.end,
+        type, evidence: repair.marker, repair: repair.operation,
+        safety: contextual && repair.safety !== 'blocked' ? 'review' : repair.safety,
+        // Never apply a stem repair solely from heuristics. Separation itself
+        // can introduce artifacts and source attribution remains provisional.
+        defaultSelected: false,
+        requiresAudition: true,
+        explanation: contextual ? 'May be intentional for this source; audition in mix before changing.' : repair.explanation
+      });
+    }
+  }
+  return findings.sort((a,b) => a.start - b.start || a.stem.localeCompare(b.stem));
+}

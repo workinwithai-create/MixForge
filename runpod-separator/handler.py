@@ -7,10 +7,11 @@ from pathlib import Path
 
 import requests
 import runpod
+import mega53
 
 CANONICAL_STEMS = {"vocals", "bass", "drums", "other"}
 STEM_ALIASES = {"guitars": "other", "keys": "other"}
-SUPPORTED_ENGINES = {"demucs", "melband", "auto"}
+SUPPORTED_ENGINES = {"demucs", "melband", "auto", "mega53"}
 SEPARATION_SAMPLE_RATE = 44100
 SEPARATION_CHANNELS = 2
 MELBAND_CHECKPOINT_FILE = "MelBandRoformer.ckpt"
@@ -152,6 +153,8 @@ def worker_capabilities():
             "canonicalStems": ["vocals", "bass", "drums", "other"],
             "demucsModel": os.getenv("DEMUCS_MODEL", "htdemucs"),
             "melbandEnabled": env_enabled("ENABLE_MELBAND", False),
+            "mega53Enabled": env_enabled("ENABLE_MEGA53", False),
+            "mega53SupportedStems": sorted(mega53.SUPPORTED),
             "melband": melband_provenance(melband_model),
             "inputNormalization": {
                 "format": "pcm_s16le",
@@ -185,14 +188,23 @@ def handler(job):
         return worker_capabilities()
 
     input_url = payload.get("inputUrl")
-    requested = normalize_stems(payload.get("stems", []))
+    requested_engine = str(payload.get("engine") or os.getenv("SEPARATION_ENGINE", "demucs")).lower()
+    if requested_engine == "mega53":
+        if not env_enabled("ENABLE_MEGA53"):
+            return {"error": "Mega 53 candidate is not enabled"}
+        try:
+            requested = mega53.validate_requested(payload.get("stems") or [])
+        except (ValueError, TypeError):
+            return {"error": "Invalid or overlapping Mega 53 stem selection"}
+    else:
+        requested = normalize_stems(payload.get("stems", []))
     upload_urls = payload.get("uploadUrls") or {}
     if not input_url:
         return {"error": "Missing inputUrl"}
     if not requested:
         return {"error": "No supported stems requested"}
 
-    engine, routing_note = choose_engine(payload, requested)
+    engine, routing_note = ("mega53", None) if requested_engine == "mega53" else choose_engine(payload, requested)
     workspace = Path(tempfile.mkdtemp(prefix="mixforge-"))
     started_at = time.monotonic()
     try:
@@ -202,7 +214,14 @@ def handler(job):
         prepare_source(downloaded, source)
 
         files, models, model_provenance, stem_sources = {}, {}, {}, {}
-        if engine == "melband":
+        if engine == "mega53":
+            files = mega53.separate(source, workspace / "mega53-out", requested)
+            models["mega53"] = "mvsep-mega53-v1"
+            model_provenance["mega53"] = {"checkpointSha256": mega53.CHECKPOINT_SHA256,
+                                          "configSha256": mega53.CONFIG_SHA256,
+                                          "upstreamCommit": mega53.UPSTREAM_COMMIT}
+            stem_sources.update({stem: "residual" if stem == "other" else "mega53" for stem in requested})
+        elif engine == "melband":
             vocals, melband_model = run_melband_vocals(source, workspace / "melband-out")
             files["vocals"] = vocals
             models["melband"] = melband_model
