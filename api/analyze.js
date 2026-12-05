@@ -1,5 +1,7 @@
 const CANONICAL_STEMS = new Set(['vocals', 'bass', 'drums', 'other']);
+const MEGA53_STEMS = new Set(['lead-vocal', 'back-vocal', 'vocals', 'bass', 'drums', 'guitar', 'keys', 'other']);
 const STEM_ALIASES = { guitars: 'other', keys: 'other' };
+const MEGA53_ALIASES = { guitars: 'guitar' };
 const GEMINI_TIMEOUT_MS = 52000;
 const ANTHROPIC_TIMEOUT_MS = 52000;
 const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash';
@@ -29,7 +31,11 @@ export function listeningStatusPayload() {
   };
 }
 
-export function canonicalStem(name) {
+export function canonicalStem(name, engine = 'demucs') {
+  if (String(engine || '').toLowerCase() === 'mega53') {
+    const mapped = MEGA53_ALIASES[name] || name;
+    return MEGA53_STEMS.has(mapped) ? mapped : null;
+  }
   const actual = STEM_ALIASES[name] || name;
   return CANONICAL_STEMS.has(actual) ? actual : null;
 }
@@ -112,9 +118,10 @@ Rules:
 }
 
 function stemPrompt(body) {
+  const engine = String(body?.engine || 'demucs').toLowerCase();
   const stems = {};
   for (const [name, metrics] of Object.entries(body.stems || {})) {
-    const stem = canonicalStem(name);
+    const stem = canonicalStem(name, engine);
     if (stem && !stems[stem]) stems[stem] = compactMetrics(metrics);
   }
   return `You are MixForge's stem repair engineer. Each stem below was separated because the stereo audit found a possible source-level flaw. Build a conservative corrective plan for each stem. Use no processing unless the measurements support it.
@@ -140,7 +147,7 @@ Rules:
 - Use de-essing only for flare behavior, not a permanently bright stem.
 - Maximum 5 operations per stem.
 - Include every supplied stem key.
-- Canonical stem names only: vocals, bass, drums, other.`;
+- Canonical stem names only: ${String(body?.engine || '').toLowerCase() === 'mega53' ? 'lead-vocal, back-vocal, vocals, bass, drums, guitar, keys, other' : 'vocals, bass, drums, other'}.`;
 }
 
 export function buildGeminiMixRequest(body, clip) {

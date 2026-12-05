@@ -148,7 +148,7 @@
     try {
       const url = new URL(signedUrl);
       if (url.hostname !== 'xbzypzgnwgrmmvtrmdzl.supabase.co') return null;
-      const match = url.pathname.match(/\/storage\/v1\/object\/sign\/audio\/(separated\/[0-9a-f-]{36}\/(?:vocals|bass|drums|other)\.wav)$/i);
+      const match = url.pathname.match(/\/storage\/v1\/object\/sign\/audio\/(separated\/[0-9a-f-]{36}\/(?:vocals|lead-vocal|back-vocal|bass|drums|guitar|keys|other)\.wav)$/i);
       return match ? match[1] : null;
     } catch (_) {
       return null;

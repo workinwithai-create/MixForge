@@ -50,6 +50,27 @@ const MF_TARGET_REPAIR_TYPES = Object.freeze({
     explanation: 'Lowering this section can stop further overload, but it cannot restore waveform detail already flattened. Use a clean pre-limiter mix or stem.',
     operation: null,
   },
+  vocal_masking: {
+    label: 'Carve accompaniment masking for lead vocal here',
+    safety: 'review',
+    defaultSelected: false,
+    explanation: 'Carves a localized 2–4 kHz / 320 Hz dip only on the competing accompaniment inside this active vocal window.',
+    operation: { mode: 'filter', type: 'eq', filterType: 'peaking', frequency: 2800, gain: -2.0, q: 1.15, wet: 0.80 },
+  },
+  low_mid_congestion: {
+    label: 'Reduce low-mid mud only here',
+    safety: 'safe',
+    defaultSelected: false,
+    explanation: 'Applies a localized 320 Hz cut inside this congested window with smooth crossfades.',
+    operation: { mode: 'filter', type: 'eq', filterType: 'peaking', frequency: 320, gain: -2.2, q: 1.1, wet: 0.82 },
+  },
+  excessive_ambience: {
+    label: 'Focus unstable stereo ambience here',
+    safety: 'review',
+    defaultSelected: false,
+    explanation: 'Gently narrows wide ambient wash in this region; skip if wide stereo sustain is an intentional arrangement choice.',
+    operation: { mode: 'width', sideScale: 0.72, wet: 0.85 },
+  },
 });
 
 function mfTargetRecountAnalysis(analysis, markers) {
@@ -432,3 +453,107 @@ function mfTargetInstall() {
 }
 
 mfTargetInstall();
+
+// Candidate source-local diagnostic: use the existing timeline detector, cross-stem
+// frequency masking comparison, and bounded repair library — never invent facts
+// or treat an intentional musical choice / non-recoverable clip as fixable damage.
+async function mfAnalyzeSeparatedTrackRegions(stemBuffers, options = {}) {
+  const findings = [];
+  const analyses = {};
+  for (const [stem, buffer] of Object.entries(stemBuffers || {})) {
+    const analysis = await mfTimelineAnalyze(buffer, options);
+    analyses[stem] = analysis;
+    for (const repair of mfTargetBuildPlanFromAnalysis(analysis)) {
+      const type = repair.marker.type;
+      const contextual = type === 'loudness_dip' ||
+        (type === 'sub_bass_heavy' && ['bass', 'drums', 'other'].includes(stem)) ||
+        (type === 'sibilance' && !['vocals', 'lead-vocal', 'back-vocal'].includes(stem));
+      findings.push({
+        stem, start: repair.marker.start, end: repair.marker.end,
+        type, evidence: repair.marker, repair: repair.operation,
+        safety: contextual && repair.safety !== 'blocked' ? 'review' : repair.safety,
+        defaultSelected: false,
+        requiresAudition: true,
+        explanation: contextual ? 'May be intentional for this source; audition in mix before changing.' : repair.explanation
+      });
+    }
+
+    // Detect localized low-mid buildup and wide ambience wash on melodic/harmonic stems
+    const frames = analysis.frames || [];
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (!f || f.rmsDb < -44) continue;
+      if (f.lowMidToMidDb > 7.5 && !['bass', 'drums'].includes(stem)) {
+        const prev = findings[findings.length - 1];
+        if (prev && prev.stem === stem && prev.type === 'low_mid_congestion' && f.start <= prev.end + 0.6) {
+          prev.end = Math.max(prev.end, f.end);
+          if (f.lowMidToMidDb > (prev.evidence.lowMidToMidDb || 0)) {
+            prev.evidence = { evidence: `250–500 Hz is ${f.lowMidToMidDb.toFixed(1)} dB above mids`, lowMidToMidDb: f.lowMidToMidDb };
+          }
+        } else {
+          const def = MF_TARGET_REPAIR_TYPES.low_mid_congestion;
+          findings.push({
+            stem, start: f.start, end: f.end,
+            type: 'low_mid_congestion',
+            evidence: { evidence: `250–500 Hz is ${f.lowMidToMidDb.toFixed(1)} dB above mids`, lowMidToMidDb: f.lowMidToMidDb },
+            repair: { ...def.operation },
+            safety: def.safety,
+            defaultSelected: false,
+            requiresAudition: true,
+            explanation: def.explanation,
+          });
+        }
+      }
+      if (f.widthDb > 3.5 && f.lowMidToMidDb > 4 && !['drums', 'bass', 'lead-vocal', 'vocals'].includes(stem)) {
+        const def = MF_TARGET_REPAIR_TYPES.excessive_ambience;
+        findings.push({
+          stem, start: f.start, end: f.end,
+          type: 'excessive_ambience',
+          evidence: { evidence: `Stereo side +${f.widthDb.toFixed(1)} dB over mid with +${f.lowMidToMidDb.toFixed(1)} dB low-mid tilt` },
+          repair: { ...def.operation },
+          safety: def.safety,
+          defaultSelected: false,
+          requiresAudition: true,
+          explanation: def.explanation,
+        });
+      }
+    }
+  }
+
+  // Cross-stem vocal masking scan: compare active vocal anchor windows against accompaniment stems
+  const vocalKey = analyses['lead-vocal'] ? 'lead-vocal' : analyses.vocals ? 'vocals' : null;
+  if (vocalKey) {
+    const vocalFrames = analyses[vocalKey].frames || [];
+    for (const companion of Object.keys(analyses)) {
+      if (['vocals', 'lead-vocal', 'bass', 'drums'].includes(companion)) continue;
+      const compFrames = analyses[companion].frames || [];
+      for (let i = 0; i < Math.min(vocalFrames.length, compFrames.length); i++) {
+        const vf = vocalFrames[i];
+        const cf = compFrames[i];
+        if (!vf || !cf || vf.rmsDb < -40 || cf.rmsDb < -42) continue;
+        const levelCompetition = cf.rmsDb - vf.rmsDb;
+        const mudOrHarsh = cf.lowMidToMidDb > 4 || cf.harshRatio > 0.35;
+        if (levelCompetition >= -3 && mudOrHarsh) {
+          const last = findings.findLast ? findings.findLast((x) => x.stem === companion && x.type === 'vocal_masking') : null;
+          if (last && cf.start <= last.end + 0.6) {
+            last.end = Math.max(last.end, cf.end);
+          } else {
+            const def = MF_TARGET_REPAIR_TYPES.vocal_masking;
+            findings.push({
+              stem: companion, start: cf.start, end: cf.end,
+              type: 'vocal_masking',
+              evidence: { evidence: `${companion} (${cf.rmsDb.toFixed(1)} dBFS) competes with active ${vocalKey} (${vf.rmsDb.toFixed(1)} dBFS)` },
+              repair: { ...def.operation },
+              safety: def.safety,
+              defaultSelected: false,
+              requiresAudition: true,
+              explanation: def.explanation,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return findings.sort((a,b) => a.start - b.start || a.stem.localeCompare(b.stem));
+}

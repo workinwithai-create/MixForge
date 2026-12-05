@@ -46,17 +46,24 @@
     return;
   }
 
-  // Anchor first, then the element most likely to fight the anchor, then the
-  // low-end foundation, then groove. Demucs only yields these four buckets.
-  const STAGE_ORDER = ['vocals', 'other', 'bass', 'drums'];
+  // Anchor first, then melodic/harmonic sources that share lead space, then low-end and drums.
+  const STAGE_ORDER = ['lead-vocal', 'vocals', 'back-vocal', 'guitar', 'keys', 'other', 'bass', 'drums'];
   const ROLE = {
+    'lead-vocal': 'lead vocal anchor',
     vocals: 'lead vocal',
-    other: 'harmonic bed — guitars, keys and ambience share this bucket',
+    'back-vocal': 'backing vocal harmony layer',
+    guitar: 'guitar harmonic & rhythmic bed',
+    keys: 'keyboard / piano layer',
+    other: 'residual harmonic bed',
     bass: 'low-end foundation',
     drums: 'groove and transients',
   };
   const NAME = {
+    'lead-vocal': 'lead vocal',
     vocals: 'vocal',
+    'back-vocal': 'backing vocals',
+    guitar: 'guitar',
+    keys: 'keys',
     other: 'guitars / keys bucket',
     bass: 'bass',
     drums: 'drums',
@@ -93,7 +100,12 @@
     const text = Math.abs(v).toFixed(digits);
     return Number(text) === 0 ? text : `${v > 0 ? '+' : '-'}${text}`;
   };
-  const nameOf = (stem) => NAME[stem] || stem;
+  const nameOf = (stem) => {
+    if (stem === 'other' && typeof state === 'object' && state?.separationInfo?.engine === 'mega53') {
+      return 'residual harmonic bed';
+    }
+    return NAME[stem] || stem;
+  };
   const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
   // "A sits 1.2 dB under B" / "A is 0.8 dB louder than B", from a signed difference A − B.
   const relative = (diff, b) => (diff > 0
@@ -196,18 +208,19 @@
   }
 
   function chooseAnchor(available, mix) {
-    if (available.includes('vocals') && stemLufs('vocals') > mix - ANCHOR_PRESENT_LU) {
+    const vocalCandidate = available.includes('lead-vocal') ? 'lead-vocal' : available.includes('vocals') ? 'vocals' : null;
+    if (vocalCandidate && stemLufs(vocalCandidate) > mix - ANCHOR_PRESENT_LU) {
       return {
-        stem: 'vocals',
-        reason: `There is a lead vocal ${(mix - stemLufs('vocals')).toFixed(1)} LU under the full mix, so it is what a listener follows. Everything else is placed around it.`,
+        stem: vocalCandidate,
+        reason: `There is a lead vocal ${(mix - stemLufs(vocalCandidate)).toFixed(1)} LU under the full mix, so it is what a listener follows. Everything else is placed around it.`,
       };
     }
-    const pool = available.filter((stem) => stem !== 'vocals');
+    const pool = available.filter((stem) => stem !== 'vocals' && stem !== 'lead-vocal');
     if (!pool.length) return { stem: available[0], reason: `Only the ${nameOf(available[0])} was isolated, so it is the reference.` };
-    const melodic = pool.includes('other') && stemLufs('other') > mix - ANCHOR_PRESENT_LU ? 'other' : null;
+    const melodic = ['guitar', 'keys', 'other'].find((s) => pool.includes(s) && stemLufs(s) > mix - ANCHOR_PRESENT_LU) || null;
     const stem = melodic || [...pool].sort((a, b) => stemLufs(b) - stemLufs(a))[0];
-    const vocalNote = available.includes('vocals')
-      ? `The vocal stem sits ${(mix - stemLufs('vocals')).toFixed(1)} LU under the mix, so no lead vocal carries this song`
+    const vocalNote = vocalCandidate
+      ? `The vocal stem sits ${(mix - stemLufs(vocalCandidate)).toFixed(1)} LU under the mix, so no lead vocal carries this song`
       : 'No vocal was isolated';
     return {
       stem,

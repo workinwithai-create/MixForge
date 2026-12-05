@@ -98,7 +98,7 @@ function mfForensicAudit(metrics, notes, targetLufs) {
   const stems = [];
   findings.forEach(f => (f.candidates || []).forEach(c => { if (c.likelihood >= 62 && !stems.includes(c.stem)) stems.push(c.stem); }));
   const priority = ['vocals','bass','drums','other'];
-  const stemsToInspect = priority.filter(s => stems.includes(s)).slice(0, 3);
+  const stemsToInspect = priority.filter(s => stems.includes(s));
   const penalty = findings.reduce((sum,f) => sum + mfSeverityScore(f.severity)*6, 0);
   return {
     readinessScore: clamp(Math.round(96 - penalty), 18, 98),

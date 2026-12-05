@@ -8,6 +8,11 @@ on:
         required: true
         default: true
         type: boolean
+      preload_mega53:
+        description: 'Bake the verified Mega 53 candidate checkpoint and pinned runtime into the image'
+        required: false
+        default: false
+        type: boolean
       publish_candidate:
         description: 'Also move the candidate tag to this exact commit'
         required: true
@@ -44,6 +49,7 @@ jobs:
           sbom: true
           build-args: |
             PRELOAD_MELBAND=${{ inputs.preload_melband }}
+            PRELOAD_MEGA53=${{ inputs.preload_mega53 }}
             BUILD_REVISION=${{ github.sha }}
           tags: ghcr.io/workinwithai-create/mixforge-separator:sha-${{ github.sha }}
 

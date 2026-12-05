@@ -10,11 +10,19 @@ const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContex
 const SUPA_URL = 'https://xbzypzgnwgrmmvtrmdzl.supabase.co';
 const SUPA_KEY = 'sb_publishable_lhVBmqHvnAiAUR7Q7L_aQQ_BZH05ZGj';
 const STEMS = ['vocals', 'bass', 'drums', 'other'];
+const MEGA53_STEMS = ['lead-vocal', 'back-vocal', 'vocals', 'drums', 'bass', 'guitar', 'keys', 'other'];
 const STEM_ALIASES = { guitars: 'other', keys: 'other' };
+const MEGA53_ALIASES = { guitars: 'guitar' };
 
-function normalizeStemName(stem) {
+function normalizeStemName(stem, engine = typeof state === 'object' ? state?.separationEngine : 'auto') {
   if (stem == null || stem === '') return null;
-  const actual = STEM_ALIASES[stem] || String(stem);
+  const raw = String(stem);
+  const resolvedEngine = engine || (state?.separationInfo?.engine === 'mega53' ? 'mega53' : 'auto');
+  if (resolvedEngine === 'mega53' || MEGA53_STEMS.includes(raw) && !STEMS.includes(raw)) {
+    const mapped = MEGA53_ALIASES[raw] || raw;
+    return MEGA53_STEMS.includes(mapped) ? mapped : null;
+  }
+  const actual = STEM_ALIASES[raw] || raw;
   return STEMS.includes(actual) ? actual : null;
 }
 const BANDS = [
@@ -43,6 +51,8 @@ const state = {
   audit: null,
   stemBuffers: {},
   stemPlans: {},
+  separationEngine: 'auto',
+  acceptedRegionRepairs: [],
   masterPlan: null,
   masterDirty: true,
   masterRevision: 0,

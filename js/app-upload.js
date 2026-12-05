@@ -148,13 +148,15 @@ separateRequiredStems = async function separateRequiredStemsFresh(stems, onProgr
   onProgress('Preparing private source for separation…');
   const storagePath = await uploadOriginal(onProgress);
 
+  const requestedEngine = state.separationEngine === 'mega53' ? 'mega53' : FORENSIC_SEPARATION_REQUEST.engine;
   try {
-    onProgress(`Starting quality separation for ${stems.join(', ')}…`);
+    onProgress(`Starting ${requestedEngine === 'mega53' ? 'Mega 53 multi-stem' : 'quality'} separation for ${stems.join(', ')}…`);
     const started = await callStemFunction({
       action: 'start',
       storagePath,
       stems,
-      ...FORENSIC_SEPARATION_REQUEST,
+      engine: requestedEngine,
+      mode: FORENSIC_SEPARATION_REQUEST.mode,
     });
     for (let attempt = 0; attempt < SEPARATION_MAX_POLLS; attempt++) {
       await sleep(SEPARATION_POLL_INTERVAL_MS);
@@ -162,6 +164,7 @@ separateRequiredStems = async function separateRequiredStemsFresh(stems, onProgr
         action: 'status',
         jobId: started.jobId,
         stems,
+        engine: requestedEngine,
         storagePath,
         outputPaths: started.outputPaths || {},
       });
@@ -169,7 +172,7 @@ separateRequiredStems = async function separateRequiredStemsFresh(stems, onProgr
         state.storagePath = null;
         state._stemDecodesRemaining = stems.length;
         state.separationInfo = status.separator || {
-          engine: started.requestedEngine || FORENSIC_SEPARATION_REQUEST.engine,
+          engine: started.requestedEngine || requestedEngine,
           mode: started.mode || FORENSIC_SEPARATION_REQUEST.mode,
         };
         return status.outputs;

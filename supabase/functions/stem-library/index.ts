@@ -14,7 +14,7 @@ const ALLOWED_ORIGINS = [
   /^https:\/\/mix-forge(?:-[a-z0-9-]+)?\.vercel\.app$/,
   /^http:\/\/localhost(?::\d+)?$/,
 ];
-const STEM_PATH = /^separated\/[0-9a-f-]{36}\/(vocals|bass|drums|other)\.wav$/i;
+const STEM_PATH = /^separated\/[0-9a-f-]{36}\/(vocals|lead-vocal|back-vocal|bass|drums|guitar|keys|other)\.wav$/i;
 const UPLOAD_PATH = /^uploads\/[0-9a-f-]{36}-[A-Za-z0-9._-]{1,140}\.wav$/;
 const SIGN_SECONDS = 60 * 60;
 const LIBRARY_HOST = "kldstbhnpwpvvubphnas.supabase.co";

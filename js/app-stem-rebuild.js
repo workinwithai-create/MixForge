@@ -17,7 +17,16 @@
   const songId = (params.get('song') || '').trim().toLowerCase();
   if (params.get('rebuild') !== 'stems' || !UUID.test(songId)) return;
 
-  const STEM_NAMES = { vocals: 'Vocals', drums: 'Drums', bass: 'Bass', other: 'Other (guitars, keys, the rest)' };
+  const STEM_NAMES = {
+    vocals: 'Vocals',
+    'lead-vocal': 'Lead vocal',
+    'back-vocal': 'Backing vocals',
+    drums: 'Drums',
+    bass: 'Bass',
+    guitar: 'Guitar',
+    keys: 'Keys',
+    other: 'Other (remaining mix)',
+  };
   const make = (tag, attrs = {}, text = '') => {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs)) {

@@ -4,12 +4,21 @@ function fallbackStemPlan(stem, metrics) {
   const addEq = (type, frequency, gain, q = 0.9, label = '') => operations.push({ type: 'eq', filterType: type, frequency, gain, q, label: label || `${type} ${frequency} Hz ${gain > 0 ? '+' : ''}${gain.toFixed(1)} dB` });
   if (Math.abs(metrics.dcOffset) > 0.003) operations.push({ type: 'highpass', frequency: 20, q: 0.7, label: 'Remove DC and inaudible rumble' });
   const lowMid = band(metrics, 'Low-mids'), mids = band(metrics, 'Mids'), presence = band(metrics, 'Presence'), air = band(metrics, 'Air'), sub = band(metrics, 'Sub'), bass = band(metrics, 'Bass');
-  if (stem === 'vocals') {
+  if (stem === 'vocals' || stem === 'lead-vocal') {
     if (lowMid - mids > 6) addEq('peaking', 320, -clamp((lowMid - mids - 4) * 0.35, 1, 3.5), 1.1, 'Reduce vocal boxiness');
     if (lowMid - presence > 12) addEq('peaking', 3600, clamp((lowMid - presence - 10) * 0.25, 1, 3), 0.9, 'Restore lyric clarity');
     const flare = metrics.sibilance.p95Db - metrics.sibilance.medianDb;
     if (metrics.sibilance.flares > metrics.sibilance.frames * 0.05 && flare > 7) operations.push({ type: 'deess', frequency: 6800, threshold: -30, label: 'Dynamic vocal de-essing' });
     if (metrics.crestDb > 18) operations.push({ type: 'compressor', threshold: -22, ratio: 2.2, attack: 0.025, release: 0.16, knee: 5, label: 'Gentle vocal leveling' });
+  } else if (stem === 'back-vocal') {
+    if (lowMid - mids > 5) addEq('peaking', 360, -2.5, 1.1, 'Clear backing-vocal mud under lead');
+    if (presence - air > 10) addEq('peaking', 3000, -1.5, 1.2, 'Seat backing vocals behind lead');
+  } else if (stem === 'guitar') {
+    if (lowMid - mids > 6) addEq('peaking', 300, -clamp((lowMid - mids - 4) * 0.35, 1, 3.5), 1.1, 'Trim guitar body buildup');
+    if (presence - air > 14) addEq('peaking', 3400, -1.8, 1.3, 'Soften upper-mid guitar bite');
+  } else if (stem === 'keys') {
+    if (lowMid - mids > 6) addEq('peaking', 280, -clamp((lowMid - mids - 4) * 0.35, 1, 3.5), 1.0, 'Open keyboard low-mid weight');
+    if (presence - air > 14) addEq('peaking', 3200, -1.4, 1.1, 'Make space for lead vocals');
   } else if (stem === 'bass') {
     if (sub - bass > 2) addEq('lowshelf', 55, -clamp(sub - bass, 1, 4), 0.7, 'Control sub-bass headroom');
     if (lowMid - mids > 8) addEq('peaking', 280, -2, 1, 'Reduce bass wool');

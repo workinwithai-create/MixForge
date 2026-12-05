@@ -6,17 +6,23 @@
 // billing here — Hub entitlements are stubbed for a follow-up.
 
 const MF_DEMUCS_STEMS = new Set(['vocals', 'bass', 'drums', 'other']);
+const MF_MEGA53_STEMS = new Set(['lead-vocal', 'back-vocal', 'vocals', 'bass', 'drums', 'guitar', 'keys', 'other']);
 const MF_STEM_ALIASES = { guitars: 'other', keys: 'other' };
+const MF_MEGA53_ALIASES = { guitars: 'guitar' };
 const MF_STEM_HOURLY_LIMIT = 12;
 const MF_STEM_DAILY_LIMIT = 30;
 const MF_AURAMIX_URL = 'https://auramix.workinwithai.com';
 const MF_STEM_DISPLAY = {
   vocals: 'Vocals',
+  'lead-vocal': 'Lead vocal',
+  'back-vocal': 'Backing vocals',
   bass: 'Bass',
   drums: 'Drums',
-  other: 'Other residual (guitars / keys / ambience)',
+  guitar: 'Guitar',
+  keys: 'Keys',
+  other: 'Residual other (remaining mix energy)',
   guitars: 'Other residual (requested as guitars)',
-  keys: 'Other residual (requested as keys)',
+  keys_demucs: 'Other residual (requested as keys)',
 };
 
 // TODO(hub): Replace with workinwithai-hub OAuth + Stripe entitlement checks.
@@ -79,6 +85,54 @@ function mfNormalizeDemucsStems(requested) {
         ? MF_STEM_DISPLAY[actual] || actual
         : `${requestedStem} → Demucs “other” (no separate guitar/keys stem)`,
     });
+  }
+  return { stems, routes };
+}
+
+function mfNormalizeStemsForEngine(requested, engine = 'auto') {
+  if (String(engine || '').toLowerCase() !== 'mega53') {
+    return mfNormalizeDemucsStems(requested);
+  }
+  const input = Array.isArray(requested) ? requested : [];
+  const stems = [];
+  const routes = [];
+  for (const raw of input) {
+    const requestedStem = String(raw || '');
+    if (!requestedStem) continue;
+    const actual = MF_MEGA53_ALIASES[requestedStem] || requestedStem;
+    if (!MF_MEGA53_STEMS.has(actual)) continue;
+    if ((actual === 'vocals' && (stems.includes('lead-vocal') || stems.includes('back-vocal'))) ||
+        ((actual === 'lead-vocal' || actual === 'back-vocal') && stems.includes('vocals'))) {
+      continue;
+    }
+    if (!stems.includes(actual)) stems.push(actual);
+    routes.push({
+      requested: requestedStem,
+      actual,
+      honest: actual === 'other'
+        ? 'other ← input minus selected Mega 53 stems (residual)'
+        : `${MF_STEM_DISPLAY[actual] || actual} ← Mega 53 dedicated head`,
+    });
+  }
+  if (stems.includes('other')) {
+    for (const reqStem of ['bass', 'drums']) {
+      if (!stems.includes(reqStem)) {
+        stems.push(reqStem);
+        routes.push({ requested: reqStem, actual: reqStem, honest: `${MF_STEM_DISPLAY[reqStem] || reqStem} (required for residual)` });
+      }
+    }
+    if (!stems.includes('vocals') && !(stems.includes('lead-vocal') && stems.includes('back-vocal'))) {
+      if (stems.includes('lead-vocal')) {
+        stems.push('back-vocal');
+        routes.push({ requested: 'back-vocal', actual: 'back-vocal', honest: 'Backing vocals (required for residual)' });
+      } else if (stems.includes('back-vocal')) {
+        stems.push('lead-vocal');
+        routes.push({ requested: 'lead-vocal', actual: 'lead-vocal', honest: 'Lead vocal (required for residual)' });
+      } else {
+        stems.push('vocals');
+        routes.push({ requested: 'vocals', actual: 'vocals', honest: 'Vocals (required for residual)' });
+      }
+    }
   }
   return { stems, routes };
 }
@@ -580,7 +634,8 @@ function mfInstallMusicianUi() {
 
   const previousRenderAudit = renderAudit;
   renderAudit = function renderAuditMusicianPath(audit, metrics) {
-    const normalized = mfNormalizeDemucsStems(audit?.stemsToInspect || []);
+    const activeEngine = typeof state === 'object' && state?.separationEngine ? state.separationEngine : 'auto';
+    const normalized = mfNormalizeStemsForEngine(audit?.stemsToInspect || [], activeEngine);
     const patched = {
       ...audit,
       stemsToInspect: normalized.stems,
@@ -603,24 +658,33 @@ function mfInstallMusicianUi() {
 
   const previousSeparateRequiredStems = separateRequiredStems;
   separateRequiredStems = async function separateRequiredStemsHonest(stems, onProgress) {
-    const normalized = mfNormalizeDemucsStems(stems);
+    const activeEngine = typeof state === 'object' && state?.separationEngine ? state.separationEngine : 'auto';
+    const normalized = mfNormalizeStemsForEngine(stems, activeEngine);
     if (state.audit) state.audit.stemRoutes = normalized.routes;
-    onProgress?.(`Honest Demucs mapping: ${normalized.routes.map((route) => route.honest).join('; ') || normalized.stems.join(', ')}`);
+    const prefix = activeEngine === 'mega53' ? 'Mega 53 stem mapping' : 'Honest Demucs mapping';
+    onProgress?.(`${prefix}: ${normalized.routes.map((route) => route.honest).join('; ') || normalized.stems.join(', ')}`);
     return previousSeparateRequiredStems(normalized.stems, onProgress);
   };
 
   const previousRenderStemPlans = renderStemPlans;
   renderStemPlans = function renderStemPlansHonest() {
     previousRenderStemPlans();
+    const isMega53 = state.separationInfo?.engine === 'mega53';
     for (const card of document.querySelectorAll('#stemGrid .stem-card h3')) {
       const key = (card.textContent || '').trim().toLowerCase();
-      if (MF_STEM_DISPLAY[key]) card.textContent = MF_STEM_DISPLAY[key];
+      if (key === 'other' && !isMega53) {
+        card.textContent = 'Other residual (guitars / keys / ambience)';
+      } else if (MF_STEM_DISPLAY[key]) {
+        card.textContent = MF_STEM_DISPLAY[key];
+      }
     }
     const grid = $('stemGrid');
     if (grid && !$('extractionIntegrityNote')) {
       const note = mfMusicianEl('p', 'extraction-integrity-note');
       note.id = 'extractionIntegrityNote';
-      note.textContent = 'Leakage/fit is a heuristic, not lab SDR. Demucs separates vocals, bass, drums, and residual other — it does not confirm guitars or keys.';
+      note.textContent = isMega53
+        ? 'Mega 53 isolated separate stems and kept "other" as input minus selected stems. Overlapping groups are disallowed; evaluate leakage before applying edits.'
+        : 'Leakage/fit is a heuristic, not lab SDR. Demucs separates vocals, bass, drums, and residual other — it does not confirm guitars or keys.';
       grid.prepend(note);
     }
   };

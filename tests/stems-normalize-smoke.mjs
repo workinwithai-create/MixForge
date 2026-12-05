@@ -5,7 +5,7 @@ const handler = fs.readFileSync(new URL('../runpod-separator/handler.py', import
 assert.match(handler, /CANONICAL_STEMS = \{"vocals", "bass", "drums", "other"\}/);
 assert.match(handler, /STEM_ALIASES = \{"guitars": "other", "keys": "other"\}/);
 assert.doesNotMatch(handler, /"instrumental": "other"/);
-assert.match(handler, /SUPPORTED_ENGINES = \{"demucs", "melband", "auto"\}/);
+assert.match(handler, /SUPPORTED_ENGINES = \{"demucs", "melband", "auto", "mega53"\}/);
 assert.match(handler, /SEPARATION_SAMPLE_RATE = 44100/);
 assert.match(handler, /SEPARATION_CHANNELS = 2/);
 assert.match(handler, /MELBAND_CHECKPOINT_FILE = "MelBandRoformer\.ckpt"/);
@@ -53,7 +53,8 @@ const edge = fs.readFileSync(new URL('../supabase/functions/separate-stem/index.
 assert.match(edge, /vocals.*bass.*drums.*other/);
 assert.match(edge, /guitars: "other"/);
 assert.doesNotMatch(edge, /instrumental: "other"/);
-assert.match(edge, /SUPPORTED_ENGINES = new Set\(\["demucs", "melband", "auto"\]\)/);
+assert.match(edge, /SUPPORTED_ENGINES = new Set\(\["demucs", "melband", "auto", "mega53"\]\)/);
+assert.match(edge, /MEGA53_STEMS = new Set\(\["vocals", "lead-vocal", "back-vocal", "bass", "drums", "guitar", "keys", "other"\]\)/);
 assert.match(edge, /SUPPORTED_MODES = new Set\(\["fast", "quality", "forensic", "hq"\]\)/);
 assert.match(edge, /input: \{ inputUrl, stems, uploadUrls, engine, mode \}/);
 assert.match(edge, /separator: job\?\.output\?\.separator \|\| null/);
@@ -62,12 +63,14 @@ assert.doesNotMatch(edge, /ALLOWED_STEMS = new Set\(\["vocals", "bass", "drums",
 const upload = fs.readFileSync(new URL('../js/app-upload.js', import.meta.url), 'utf8');
 assert.match(upload, /FORENSIC_SEPARATION_REQUEST = Object\.freeze\(\{ engine: 'auto', mode: 'quality' \}\)/);
 assert.match(upload, /SEPARATION_POLL_INTERVAL_MS = 2500/);
+assert.match(upload, /engine:\s*requestedEngine/);
 assert.match(upload, /SEPARATION_MAX_POLLS = 240/);
 assert.match(upload, /attempt < SEPARATION_MAX_POLLS/);
 assert.match(upload, /state\.separationInfo = status\.separator/);
 
 const dockerfile = fs.readFileSync(new URL('../runpod-separator/Dockerfile', import.meta.url), 'utf8');
 assert.match(dockerfile, /ARG PRELOAD_MELBAND=false/);
+assert.match(dockerfile, /ARG PRELOAD_MEGA53=false/);
 assert.match(dockerfile, /ARG BUILD_REVISION=unknown/);
 assert.match(dockerfile, /ENV ENABLE_MELBAND=false/);
 assert.match(dockerfile, /SEPARATION_ENGINE=demucs/);

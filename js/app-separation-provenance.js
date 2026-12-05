@@ -27,6 +27,8 @@
   function measuredHeading(stem) {
     const source = stemSource(stem);
     if (source === 'melband') return 'Measured conditions on this MelBand RoFormer vocal stem';
+    if (source === 'mega53') return 'Measured conditions on this Mega 53 isolated track';
+    if (source === 'residual') return 'Measured conditions on the Mega 53 residual remainder';
     return 'Measured conditions on this isolated Demucs bucket';
   }
 
@@ -39,6 +41,12 @@
     const description = panel.querySelector('.panel-title p');
 
     if (!title || !description) return;
+
+    if (engine === 'mega53') {
+      title.textContent = 'Isolated multi-instrument tracks and measured conditions';
+      description.textContent = 'Mega 53 separated independent tracks (including lead/backing vocals, guitar, and keys where requested) with residual computed from input minus selected sources. Reconstructed tracks remain bounded to original audio.';
+      return;
+    }
 
     if (engine === 'hybrid') {
       title.textContent = 'Isolated source stems and measured conditions';
