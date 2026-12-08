@@ -27,6 +27,7 @@ const context = vm.createContext({
   clearTimeout,
 });
 
+vm.runInContext(fs.readFileSync(new URL('../js/app-marker-regression.js', import.meta.url), 'utf8'), context);
 vm.runInContext(fs.readFileSync(new URL('../js/app-timeline-analysis.js', import.meta.url), 'utf8'), context);
 
 const sampleRate = 12000;

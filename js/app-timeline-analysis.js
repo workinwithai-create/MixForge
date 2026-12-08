@@ -376,14 +376,18 @@ function mfTimelineSelfCheck(sourceAnalysis, masteredAnalysis) {
   else if (afterLoad < beforeLoad - 0.01) assessment = 'partial_improvement';
   else if (afterLoad > beforeLoad + 0.01) assessment = 'regression';
 
+  const protectedRegressions = mfProtectedMarkerRegressions(sourceAnalysis, masteredAnalysis);
+  if (protectedRegressions.length) assessment = 'regression';
+
   return {
+    protectedRegressions,
     assessment,
     scoreBefore: beforeLoad,
     scoreAfter: afterLoad,
     scoreDelta: afterLoad - beforeLoad,
     resolved,
-    improved,
+    improved: improved.filter((type) => !protectedRegressions.includes(type)),
     remaining,
-    worsened,
+    worsened: [...new Set([...worsened, ...protectedRegressions])],
   };
 }

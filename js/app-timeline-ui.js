@@ -116,6 +116,9 @@ function mfTimelineRenderSelfCheck(check) {
   heading.textContent = 'Problem-timeline self-check: ';
   const assessmentLabel = check.assessment.replaceAll('_', ' ');
   copy.append(heading, document.createTextNode(`${assessmentLabel} · weighted issue load ${check.scoreBefore.toFixed(1)} → ${check.scoreAfter.toFixed(1)}.`));
+  if (check.protectedRegressions?.length) {
+    copy.append(document.createTextNode(' More protected problem sections or affected time were detected; a lower total score does not cancel that regression.'));
+  }
   overall.append(icon, copy);
   root.append(overall);
 
