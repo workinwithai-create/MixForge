@@ -37,6 +37,7 @@ const context = vm.createContext({
   structuredClone,
 });
 
+vm.runInContext(fs.readFileSync(new URL('../js/app-marker-regression.js', import.meta.url), 'utf8'), context);
 vm.runInContext(fs.readFileSync(new URL('../js/app-targeted-repair.js', import.meta.url), 'utf8'), context);
 vm.runInContext(fs.readFileSync(new URL('../js/app-targeted-repair-guard.js', import.meta.url), 'utf8'), context);
 
