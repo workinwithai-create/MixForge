@@ -74,13 +74,13 @@ async function renderSeparationProxy(buffer, onProgress) {
   return { blob, format };
 }
 
-async function resampleBufferToOriginal(buffer) {
-  if (!state.original || (buffer.sampleRate === state.original.sampleRate && buffer.length === state.original.length)) return buffer;
+// Brings a separated part to the sample rate and length of the mix it came from. The split step calls this for
+// the parts it decodes itself (app-audit.js); nothing else on the page is resampled.
+async function resampleBufferToOriginal(buffer, target) {
+  if (!target || (buffer.sampleRate === target.sampleRate && buffer.length === target.length)) return buffer;
   if (!OfflineCtx) throw new Error('This browser cannot realign separated stems.');
-  const targetRate = state.original.sampleRate;
-  const targetLength = state.original.length;
-  const channels = Math.max(1, Math.min(state.original.numberOfChannels, buffer.numberOfChannels));
-  const offline = new OfflineCtx(channels, targetLength, targetRate);
+  const channels = Math.max(1, Math.min(target.numberOfChannels, buffer.numberOfChannels));
+  const offline = new OfflineCtx(channels, target.length, target.sampleRate);
   const source = offline.createBufferSource();
   source.buffer = buffer;
   source.connect(offline.destination);
@@ -88,51 +88,33 @@ async function resampleBufferToOriginal(buffer) {
   return offline.startRendering();
 }
 
-function installStemDecodeAlignment(ctx) {
-  if (!ctx || ctx.__mixforgeStemAlignmentInstalled) return ctx;
-  const nativeDecode = ctx.decodeAudioData.bind(ctx);
-  ctx.decodeAudioData = function alignedDecode(bytes, success, failure) {
-    const promise = nativeDecode(bytes).then(async (decoded) => {
-      if ((state._stemDecodesRemaining || 0) > 0) {
-        state._stemDecodesRemaining -= 1;
-        return resampleBufferToOriginal(decoded);
-      }
-      return decoded;
-    });
-    if (typeof success === 'function') promise.then(success, failure);
-    return promise;
-  };
-  ctx.__mixforgeStemAlignmentInstalled = true;
-  return ctx;
-}
-
-const nativeEnsureAudioContextForUpload = ensureAudioContext;
-ensureAudioContext = async function ensureAlignedAudioContext(resumeForPlayback = true) {
-  return installStemDecodeAlignment(await nativeEnsureAudioContextForUpload(resumeForPlayback));
-};
-
 uploadOriginal = async function uploadOriginalProxy(onProgress) {
-  if (!state.file || !state.original) throw new Error('No source file is loaded.');
+  // The file this upload is for, held from the start: preparing a long song takes a while.
+  const file = state.file;
+  const original = state.original;
+  if (!file || !original) throw new Error('No source file is loaded.');
   state.storagePath = null;
 
-  let uploadBody = state.file;
+  let uploadBody = file;
   let proxyFormat = null;
-  if (state.file.size > SEPARATION_OBJECT_BUDGET) {
-    const proxy = await renderSeparationProxy(state.original, onProgress);
-    uploadBody = new File([proxy.blob], `${state.file.name.replace(/\.[^.]+$/, '')}-separation-proxy.wav`, {
+  if (file.size > SEPARATION_OBJECT_BUDGET) {
+    const proxy = await renderSeparationProxy(original, onProgress);
+    uploadBody = new File([proxy.blob], `${file.name.replace(/\.[^.]+$/, '')}-separation-proxy.wav`, {
       type: 'audio/wav',
       lastModified: Date.now(),
     });
     proxyFormat = proxy.format;
   }
 
-  const safeBase = state.file.name.replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_').slice(-100) || 'mix';
+  const safeBase = file.name.replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_').slice(-100) || 'mix';
   const id = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`).replace(/[^a-z0-9-]/gi, '');
   const path = `uploads/${id}-${safeBase}-separation.wav`;
   await uploadWithTus(uploadBody, path, onProgress);
+  // The caller stops here if another file was loaded meanwhile; nothing about this upload is kept on that one.
+  if (state.file !== file) return path;
   state.storagePath = path;
   state.separationProxy = proxyFormat ? {
-    sourceBytes: state.file.size,
+    sourceBytes: file.size,
     proxyBytes: uploadBody.size,
     sampleRate: proxyFormat.sampleRate,
     channels: proxyFormat.channels,
@@ -140,51 +122,81 @@ uploadOriginal = async function uploadOriginalProxy(onProgress) {
   return path;
 };
 
+// One split job. The job is remembered for the file it was started on (state.pendingSeparation) until it is
+// known to have ended. If the page stops waiting first (a dropped connection, the wait running out), the job
+// itself carries on, so asking again for the same file picks that job up instead of starting a second one.
 separateRequiredStems = async function separateRequiredStemsFresh(stems, onProgress) {
+  const sameFile = mfFileGuard('this one was being split');
+  const file = state.file;
   state.storagePath = null;
   state.stemBuffers = {};
   state.separationInfo = null;
-  state._stemDecodesRemaining = 0;
-  onProgress('Preparing private source for separation…');
-  const storagePath = await uploadOriginal(onProgress);
 
+  let job = typeof mfSplitRetryKind === 'function' && mfSplitRetryKind(file) === 'resume' ? state.pendingSeparation : null;
+  const resumed = Boolean(job);
+  let answered = false;
   try {
-    onProgress(`Starting quality separation for ${stems.join(', ')}…`);
-    const started = await callStemFunction({
-      action: 'start',
-      storagePath,
-      stems,
-      ...FORENSIC_SEPARATION_REQUEST,
-    });
-    for (let attempt = 0; attempt < SEPARATION_MAX_POLLS; attempt++) {
-      await sleep(SEPARATION_POLL_INTERVAL_MS);
-      const status = await callStemFunction({
-        action: 'status',
-        jobId: started.jobId,
+    if (job) {
+      onProgress('Picking up the split that was already running for this song. Nothing new is started…');
+    } else {
+      state.pendingSeparation = null;
+      onProgress('Preparing private source for separation…');
+      const storagePath = await uploadOriginal(onProgress);
+      // Another file arrived during the upload: no job is started for a song that is gone.
+      sameFile();
+      onProgress(`Starting quality separation for ${stems.join(', ')}…`);
+      const started = await callStemFunction({
+        action: 'start',
+        storagePath,
         stems,
+        ...FORENSIC_SEPARATION_REQUEST,
+      });
+      job = {
+        file,
+        jobId: started.jobId,
         storagePath,
         outputPaths: started.outputPaths || {},
+        engine: started.requestedEngine || FORENSIC_SEPARATION_REQUEST.engine,
+        mode: started.mode || FORENSIC_SEPARATION_REQUEST.mode,
+        startedAt: Date.now(),
+      };
+      state.pendingSeparation = job;
+    }
+    for (let attempt = 0; attempt < SEPARATION_MAX_POLLS; attempt++) {
+      await sleep(SEPARATION_POLL_INTERVAL_MS);
+      // Loading another file ends the wait for this one.
+      sameFile();
+      const status = await callStemFunction({
+        action: 'status',
+        jobId: job.jobId,
+        stems,
+        storagePath: job.storagePath,
+        outputPaths: job.outputPaths,
       });
+      answered = true;
       if (status.status === 'SUCCEEDED') {
+        state.pendingSeparation = null;
+        sameFile();
         state.storagePath = null;
-        state._stemDecodesRemaining = stems.length;
-        state.separationInfo = status.separator || {
-          engine: started.requestedEngine || FORENSIC_SEPARATION_REQUEST.engine,
-          mode: started.mode || FORENSIC_SEPARATION_REQUEST.mode,
-        };
+        state.separationInfo = status.separator || { engine: job.engine, mode: job.mode };
         return status.outputs;
       }
       if (status.status === 'FAILED') {
-        state.storagePath = null;
+        state.pendingSeparation = null;
         throw new Error(status.error || 'The separation provider reported a failed job.');
       }
       onProgress(`Separating stems… ${status.status || 'processing'} (${Math.min(99, Math.round((attempt + 1) / SEPARATION_MAX_POLLS * 100))}%)`);
     }
-    throw new Error('Stem separation is still running after the client wait window. Start a fresh investigation if the job does not recover.');
+    throw new Error(`The split is still running after ${Math.round(SEPARATION_MAX_POLLS * SEPARATION_POLL_INTERVAL_MS / 60000)} minutes of waiting.`);
   } catch (error) {
-    state.storagePath = null;
-    state.separationInfo = null;
-    state._stemDecodesRemaining = 0;
+    // Once another file is loaded, nothing more is written: what is on the page is that file's.
+    if (!error?.staleFile) {
+      state.storagePath = null;
+      state.separationInfo = null;
+    }
+    // A job being picked up that the service will not answer for is gone: the next try starts a new one.
+    // (400 is the service's own "no". A sign-in that lapsed, or the service being down, says nothing about the job.)
+    if (resumed && !answered && error?.status === 400 && state.pendingSeparation === job) state.pendingSeparation = null;
     throw error;
   }
 };

@@ -15,7 +15,7 @@ const ux = read('../js/app-musician-ux.js');
 {
   const ctx = vm.createContext({ console });
   vm.runInContext(oneClick, ctx);
-  const { mfPlanAutoRun: plan, mfMixSummary: summary, mfAutoRunOutcome: outcome, mfPartList: list } = ctx;
+  const { mfPlanAutoRun: plan, mfMixSummary: summary, mfAutoRunOutcome: outcome, mfPartList: list, mfScanSuspects: suspectsOf } = ctx;
   const quick = { path: 'quick' };
   const forensic = { path: 'forensic' };
 
@@ -51,40 +51,102 @@ const ux = read('../js/app-musician-ux.js');
   assert.equal(list(['drums']), 'drums');
   assert.equal(list([]), '');
 
+  // The mix summary counts what the engine did, as its stage log has it (app-sequential-mixing.js):
+  //   kept    a move that was applied           { applied: {...}, reverted: false }
+  //   undone  a move tried and taken back       { applied: null,  reverted: true }
+  //   left    looked at, nothing to do          { applied: null,  reverted: false }   "no change is a decision"
+  const kept = { applied: { operations: [{}] }, reverted: false };
+  const undone = { applied: null, reverted: true };
+  const left = { applied: null, reverted: false };
   assert.equal(summary([]), 'no part needed a correction');
-  assert.equal(summary([{ applied: {} }, { applied: null }, { applied: {} }]), '2 of 3 planned corrections kept');
-  assert.equal(summary([{ applied: null }]), 'none of the 1 planned correction improved the mix, so none was kept');
+  // A part the engine chose to leave alone was never a correction, so it is not reported as one that failed.
+  assert.equal(summary([left, left, left, left]), 'no part needed a correction');
+  assert.equal(summary([kept, left, left, left]), '1 of 1 correction kept');
+  assert.equal(summary([kept, undone, left, kept]), '2 of 3 corrections kept');
+  assert.equal(summary([undone]), 'the one correction tried did not make the mix measure better, so it was undone');
+  assert.equal(summary([undone, undone, left]), 'none of the 2 corrections tried made the mix measure better, so none was kept');
   assert.equal(
-    summary([{ applied: {} }, { kind: 'ride', applied: { factor: 1 }, proposed: { rides: [{}, {}, {}] } }]),
-    '1 of 1 planned correction kept, the vocal level ridden in 3 places',
+    summary([kept, { kind: 'ride', applied: { factor: 1 }, proposed: { rides: [{}, {}, {}] } }]),
+    '1 of 1 correction kept, the vocal level ridden in 3 places',
   );
   // A ride that was planned and then undone is not reported as done.
-  assert.equal(summary([{ applied: {} }, { kind: 'ride', applied: null, proposed: { rides: [{}] } }]), '1 of 1 planned correction kept');
+  assert.equal(summary([kept, { kind: 'ride', applied: null, reverted: true, proposed: { rides: [{}] } }]), '1 of 1 correction kept');
 
   const split = plan({ recommendation: forensic, canMaster: true, canSplit: true });
-  const done = outcome({ plan: split, suspects: ['vocals'], mixSummary: '3 of 4 planned corrections kept', mastered: true, gate: { allow: true }, lufs: -12.14, peakDb: -1.2 });
+  const done = outcome({ plan: split, suspects: ['vocals'], mixSummary: '3 of 4 corrections kept', mastered: true, gate: { allow: true }, lufs: -12.14, peakDb: -1.2, canSave: true });
   assert.equal(done.kind, 'ok');
-  assert.match(done.text, /^Split into its four parts, mixed and mastered\. In the mix: 3 of 4 planned corrections kept\. The master measures -12\.1 LUFS with a -1\.2 dB peak\. Press B/);
+  assert.match(done.text, /^Split into its four parts, mixed and mastered\. In the mix: 3 of 4 corrections kept\. The master measures -12\.1 LUFS with a -1\.2 dB peak\. Press B/);
   assert.match(done.text, /never needs splitting again\.$/);
 
-  const redone = outcome({ plan: again, suspects: ['vocals'], mixSummary: '3 of 4 planned corrections kept', mastered: true, gate: { allow: true }, lufs: -12.14, peakDb: -1.2 });
+  const redone = outcome({ plan: again, suspects: ['vocals'], mixSummary: '3 of 4 corrections kept', mastered: true, gate: { allow: true }, lufs: -12.14, peakDb: -1.2, canSave: true });
   assert.equal(redone.kind, 'ok');
-  assert.match(redone.text, /^Mixed again from the four parts split earlier, and mastered\. Nothing was split again, so no stems were counted\. In the mix: 3 of 4 planned corrections kept\./);
+  assert.match(redone.text, /^Mixed again from the four parts split earlier, and mastered\. Nothing was split again, so no stems were counted\. In the mix: 3 of 4 corrections kept\./);
   assert.match(redone.text, /never needs splitting again\.$/);
+  // The save is only pointed at while it would work: not once the parts are saved, or too old to save.
+  assert.doesNotMatch(outcome({ plan: split, mixSummary: 'x', mastered: true, gate: { allow: true }, canSave: false }).text, /song library/);
+  assert.doesNotMatch(outcome({ plan: again, mixSummary: 'x', mastered: true, gate: { allow: true } }).text, /song library/);
 
   // A split that fails is said first, with the reason, and the master is not passed off as a mix.
-  const failed = outcome({ plan: split, suspects: ['vocals', 'bass'], splitError: 'The stem service is busy.', mastered: true, gate: { allow: true }, lufs: -12, peakDb: -1 });
+  const failed = outcome({ plan: split, suspects: ['vocals', 'bass'], splitError: 'The stem service is busy.', mastered: true, gate: { allow: true }, lufs: -12, peakDb: -1, canSave: true });
   assert.equal(failed.kind, 'warn');
-  assert.match(failed.text, /^Mastered, but not mixed\. The split did not finish: The stem service is busy\. This is a master of your mix as it was, so the problems the scan found in the vocals and bass are still in it\./);
+  assert.match(failed.text, /^Mastered, but not mixed\. The split did not finish: The stem service is busy\. This is a master of your mix as it was, so the problems the scan found in the vocals and bass are still in it\. Press the button again to try the split again\. The master measures/);
   assert.doesNotMatch(failed.text, /never needs splitting again/);
+  // What pressing again will do is said as it is. A split is paid for once: when the song is already split,
+  // or the split is still running, the line does not send the musician off to pay for a second one.
+  const fetchAgain = outcome({ plan: split, suspects: ['vocals'], splitError: 'Could not download bass (503).', retry: 'fetch', mastered: true, gate: { allow: true } });
+  assert.match(fetchAgain.text, /are still in it\. Press the button again: the song itself is already split, so it only fetches the parts again and no more stems are counted\./);
+  assert.doesNotMatch(fetchAgain.text, /try the split again/);
+  const pickUp = outcome({ plan: split, suspects: ['vocals'], splitError: 'The split is still running after 10 minutes of waiting.', retry: 'resume', mastered: true, gate: { allow: true } });
+  assert.match(pickUp.text, /are still in it\. Press the button again in a minute: the split may still be running, and it picks that one up, so no more stems are counted\./);
+  assert.doesNotMatch(pickUp.text, /try the split again/);
 
   const off = outcome({ plan: plan({ recommendation: forensic, canMaster: true, canSplit: true, allowSplit: false }), suspects: ['other'], mastered: true, gate: { allow: true } });
   assert.equal(off.kind, 'warn');
   assert.match(off.text, /problems in the guitars \/ keys that can only be fixed with the song split into its parts, and splitting is switched off, so they are still in the master/);
 
-  const clean = outcome({ plan: plan({ recommendation: quick, canMaster: true, canSplit: true }), mastered: true, gate: { allow: true } });
+  // Mastered as one mix because the scan found nothing in the mix: said as that, in green.
+  const quickPlan = plan({ recommendation: quick, canMaster: true, canSplit: true });
+  const clean = outcome({ plan: quickPlan, mastered: true, gate: { allow: true } });
   assert.equal(clean.kind, 'ok');
-  assert.match(clean.text, /^Mastered\. The scan found nothing that needs the song split into its parts/);
+  assert.match(clean.text, /^Mastered\. The scan found no problems in the mix, so it was mastered as one mix\. Press B/);
+  // Mastered as one mix although the scan named parts (the path rule did not think them worth a split):
+  // that is not "found nothing". The parts are named, the line is a warning, and it says how to go further.
+  const noted = outcome({ plan: quickPlan, suspects: ['vocals', 'bass'], problems: 2, mastered: true, gate: { allow: true }, lufs: -12, peakDb: -1 });
+  assert.equal(noted.kind, 'warn');
+  assert.match(noted.text, /^Mastered as one mix\. The scan noted problems in the vocals and bass, but not serious enough to split the song for, so they are still in the master\. To work on them anyway, choose Forensic Fix under the scan\. The master measures/);
+  assert.doesNotMatch(noted.text, /found no problems|found nothing/);
+  const notedOne = outcome({ plan: quickPlan, suspects: ['vocals'], problems: 1, mastered: true, gate: { allow: true } });
+  assert.equal(notedOne.kind, 'warn');
+  assert.match(notedOne.text, /^Mastered as one mix\. The scan noted a problem in the vocals, but not serious enough to split the song for, so it is still in the master\. To work on it anyway, choose Forensic Fix under the scan\./);
+  // Problems that name no part (a clipped source, say): still not green, and no part is blamed.
+  const sourceOnly = outcome({ plan: quickPlan, suspects: [], problems: 1, mastered: true, gate: { allow: true } });
+  assert.equal(sourceOnly.kind, 'warn');
+  assert.match(sourceOnly.text, /^Mastered as one mix\. The scan listed a problem in the mix that splitting the song would not fix, so it is still in the master\. It is listed under the scan\./);
+  assert.match(outcome({ plan: quickPlan, suspects: [], problems: 3, mastered: true, gate: { allow: true } }).text, /listed 3 problems in the mix that splitting the song would not fix, so they are still in the master\. They are listed under the scan\./);
+
+  // Which parts the scan points at. The measured scan names no part on a finding; it lists the likely sources,
+  // and asks for the likely ones to be split. Those are named, with or without a listening pass.
+  const measured = { stemsToInspect: ['vocals', 'drums', 'other'], findings: [
+    { stage: 'mix', stem: null, candidates: [{ stem: 'vocals', likelihood: 70 }, { stem: 'drums', likelihood: 64 }] },
+    { stage: 'mix', stem: null, candidates: [{ stem: 'other', likelihood: 74 }, { stem: 'bass', likelihood: 30 }] },
+    { stage: 'master', stem: null, candidates: [] },
+  ] };
+  assert.deepEqual([...suspectsOf(measured)], ['vocals', 'drums', 'other']);
+  // A likely source the scan did not ask to have split is not named; nor is a part only a master note names.
+  assert.deepEqual([...suspectsOf({ stemsToInspect: ['vocals'], findings: [
+    { stage: 'mix', stem: null, candidates: [{ stem: 'vocals', likelihood: 70 }, { stem: 'bass', likelihood: 30 }] },
+    { stage: 'master', stem: 'drums' },
+  ] })], ['vocals']);
+  assert.deepEqual([...suspectsOf({ stemsToInspect: ['drums'], findings: [{ stage: 'master', stem: 'drums' }] })], []);
+  // A finding that names its part.
+  assert.deepEqual([...suspectsOf({ stemsToInspect: ['vocals', 'bass'], findings: [{ stage: 'mix', stem: 'vocals' }, { stage: 'mix', stem: 'bass' }] })], ['vocals', 'bass']);
+  // "other" with no finding behind it is the plain scan's something-to-split, not a finding.
+  assert.deepEqual([...suspectsOf({ stemsToInspect: ['other'], findings: [{ stage: 'mix', stem: null }] })], []);
+  assert.deepEqual([...suspectsOf({ stemsToInspect: ['other'], findings: [{ stage: 'mix', stem: null, candidates: [] }] })], []);
+  // A listening pass chooses the parts itself.
+  assert.deepEqual([...suspectsOf({ aiUsed: true, stemsToInspect: ['drums', 'drums', 'other'], findings: [{ stage: 'mix', stem: null }] })], ['drums', 'other']);
+  assert.deepEqual([...suspectsOf({ stemsToInspect: [], findings: [] })], []);
+  assert.deepEqual([...suspectsOf(null)], []);
 
   // A master that fails its release checks is an error, whatever else went right.
   const clipped = outcome({ plan: split, mixSummary: 'x', mastered: true, gate: { allow: false, message: 'The master clips.' } });
@@ -112,13 +174,13 @@ function makePage({ licensed = true, audit, splitFails = null, swapDuringSplit =
   let scanned = false;
   const element = (id) => ({
     id, disabled: false, checked: true, textContent: '', className: '',
-    addEventListener(type, fn) { (listeners[id] ||= {})[type] = fn; },
+    addEventListener(type, fn, capture) { (listeners[id] ||= {})[capture ? `${type}:capture` : type] = fn; },
     scrollIntoView() {},
     querySelectorAll: () => [],
     classList: { add() {}, remove() {} },
   });
   const ids = ['autoRunBtn', 'autoRunSplit', 'autoRunSplitNote', 'autoRunStatus', 'dropzone', 'auditBtn', 'separateBtn', 'rebuildBtn', 'renderMasterBtn',
-    'quickMasterPathBtn', 'forensicPathBtn', 'stemFilesBtn', 'separationStatus', 'rebuildStatus', 'masterStatus', 'previewBox', 'masterPanel', 'licenseBar', 'auditPanel'];
+    'quickMasterPathBtn', 'forensicPathBtn', 'stemFilesBtn', 'rebuildMasterBtn', 'rebuildUseBtn', 'separationStatus', 'rebuildStatus', 'masterStatus', 'previewBox', 'masterPanel', 'licenseBar', 'auditPanel'];
   const nodes = Object.fromEntries(ids.map((id) => [id, element(id)]));
   const file = { name: 'song.wav' };
   const state = { file, original: { duration: 200 }, stemBuffers: {}, masterConstraint: { truePeakDb: -1.2 } };
@@ -136,7 +198,15 @@ function makePage({ licensed = true, audit, splitFails = null, swapDuringSplit =
     reveal: (id) => calls.push(`reveal:${id}`),
     hide: () => {},
     measureBuffer: () => ({ lufs: -14 }),
-    loadFile: async (next) => { state.file = next; },
+    // Reading a file takes a moment; a file that does not open leaves nothing loaded (app-init.js).
+    loadFile: async (next) => {
+      await page.whileLoading?.();
+      if (next?.broken) { state.file = null; state.original = null; nodes.auditBtn.disabled = true; return; }
+      state.file = next;
+      state.original = { duration: 100 };
+      state.stemBuffers = {};
+      nodes.auditBtn.disabled = false;
+    },
     async runMixScan(options) {
       calls.push(`scan:${JSON.stringify(options)}`);
       snapshotLocks('scan');
@@ -153,7 +223,8 @@ function makePage({ licensed = true, audit, splitFails = null, swapDuringSplit =
       status.duringSplit = status.autoRunStatus?.message;
       // The real splitter empties the parts when a job starts, so a failed job leaves none behind.
       state.stemBuffers = {};
-      if (swapDuringSplit) { state.file = { name: 'another.wav' }; throw new Error('A different file was loaded while this one was being split.'); }
+      await page.duringSplit?.();
+      if (swapDuringSplit) { state.file = { name: 'another.wav' }; throw Object.assign(new Error('A different file was loaded while this one was being split.'), { staleFile: true }); }
       if (page.splitFails) throw new Error(page.splitFails);
       state.stemBuffers = { vocals: 1, drums: 1, bass: 1, other: 1 };
       return ['vocals', 'drums', 'bass', 'other'];
@@ -162,8 +233,12 @@ function makePage({ licensed = true, audit, splitFails = null, swapDuringSplit =
     renderStemPlans: () => { calls.push('renderPlans'); },
     rebuildCorrectedMix: async () => { calls.push('mix'); return { corrected: true }; },
     prepareMastering: () => { calls.push('prepareMaster'); },
+    // What trying the split again would do, as the real split step reports it (app-audit.js).
+    mfSplitRetryKind: () => page.retryKind,
+    mfSplitRetryNote: () => (page.retryKind === 'fetch' ? ' The song itself is already split.' : ''),
     async renderMasterAndVerify() {
       calls.push('master');
+      snapshotLocks('master');
       if (masterFails) throw new Error('The renderer returned no audio buffer.');
       state.master = { ok: true };
       state.finalMetrics = { lufs: -12.1, peakDb: -1.3 };
@@ -171,7 +246,7 @@ function makePage({ licensed = true, audit, splitFails = null, swapDuringSplit =
     evaluateExportGate: () => gate,
   });
   ctx.globalThis = ctx;
-  ctx.mixForgeSequential = { stages: [{ applied: {} }, { applied: {} }, { applied: null }, { kind: 'ride', applied: {}, proposed: { rides: [{}, {}] } }] };
+  ctx.mixForgeSequential = { stages: [{ applied: {} }, { applied: {} }, { applied: null, reverted: true }, { applied: null, reverted: false }, { kind: 'ride', applied: {}, proposed: { rides: [{}, {}] } }] };
   // The real path rule and Forensic path setup, loaded with no page so its own install step is skipped.
   vm.runInContext(ux, ctx);
   ctx.MixForgeHub.requireEntitlement = (feature) => ({ ok: licensed, feature });
@@ -192,7 +267,13 @@ function makePage({ licensed = true, audit, splitFails = null, swapDuringSplit =
     assert.equal(nodes.autoRunBtn.disabled, false, 'the run ends and the button comes back');
   };
   // splitFails can be changed between presses: the splitting service going down, or coming back.
-  const page = { calls, nodes, state, status, lockedDuring, press, ctx, splitFails, steps: () => calls.filter((c) => !c.startsWith('say:')) };
+  // A file dropped on the page: the listeners run in the order the browser runs them, capture first.
+  const drop = () => {
+    const event = { prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+    listeners.dropzone?.['drop:capture']?.(event);
+    return event;
+  };
+  const page = { calls, nodes, listeners, state, status, lockedDuring, press, drop, ctx, splitFails, retryKind: 'split', steps: () => calls.filter((c) => !c.startsWith('say:')) };
   return page;
 }
 
@@ -203,9 +284,25 @@ const troubled = { readinessScore: 62, stemsToInspect: ['vocals', 'bass'], findi
 {
   const page = makePage({ audit: clean });
   assert.equal(page.nodes.autoRunBtn.disabled, false, 'a loaded mix turns the button on');
-  page.state.original = null;
-  await page.ctx.loadFile(page.state.file);
-  assert.equal(page.nodes.autoRunBtn.disabled, true, 'no decoded mix: off');
+  await page.ctx.loadFile({ name: 'not-audio.txt', broken: true });
+  assert.equal(page.nodes.autoRunBtn.disabled, true, 'a file that did not open: off');
+  await page.ctx.loadFile({ name: 'first.wav' });
+  assert.equal(page.nodes.autoRunBtn.disabled, false, 'a file that opened: on');
+  // While another file is being read the button is off, even though a mix is still loaded: a file that
+  // lands in the middle of a run ends it.
+  let finishReading;
+  page.whileLoading = () => new Promise((resolve) => { finishReading = resolve; });
+  const reading = page.ctx.loadFile({ name: 'next.wav' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(page.state.file.name, 'first.wav', 'the first file is still the loaded one');
+  assert.equal(page.nodes.autoRunBtn.disabled, true, 'off while a file is on its way in');
+  page.listeners.autoRunBtn.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(page.steps(), [], 'and a press then starts nothing');
+  finishReading();
+  await reading;
+  page.whileLoading = null;
+  assert.equal(page.nodes.autoRunBtn.disabled, false, 'on again once it is loaded');
   // The cost of a split is written next to the button from the same limits the consent step uses.
   assert.match(page.nodes.autoRunSplitNote.textContent, /counts as four stems \(limit: 12 an hour, 30 a day\)/);
 }
@@ -216,10 +313,11 @@ const troubled = { readinessScore: 62, stemsToInspect: ['vocals', 'bass'], findi
   await page.press();
   assert.deepEqual(page.steps(), ['scan:{"scroll":false}', 'quickMaster']);
   assert.equal(page.status.autoRunStatus.kind, 'ok');
-  assert.match(page.status.autoRunStatus.message, /^Mastered\. The scan found nothing that needs the song split into its parts.*-12\.0 LUFS with a -1\.2 dB peak/);
+  assert.match(page.status.autoRunStatus.message, /^Mastered\. The scan found no problems in the mix, so it was mastered as one mix\. The master measures -12\.0 LUFS with a -1\.2 dB peak/);
   assert.deepEqual(page.state.oneClickRun.route, 'master');
   // Everything that could start a competing run was locked while it ran, and is free again afterwards.
-  for (const id of ['dropzone', 'auditBtn', 'separateBtn', 'rebuildBtn', 'renderMasterBtn', 'stemFilesBtn', 'autoRunSplit', 'autoRunBtn']) {
+  // That includes the stem desk's own two buttons: either would load another file into the middle of the run.
+  for (const id of ['dropzone', 'auditBtn', 'separateBtn', 'rebuildBtn', 'renderMasterBtn', 'stemFilesBtn', 'rebuildMasterBtn', 'rebuildUseBtn', 'autoRunSplit', 'autoRunBtn']) {
     assert.ok(page.lockedDuring.scan.includes(id), `${id} is locked during the scan`);
     assert.equal(page.nodes[id].disabled, false, `${id} is free again after the run`);
   }
@@ -232,7 +330,7 @@ const troubled = { readinessScore: 62, stemsToInspect: ['vocals', 'bass'], findi
   await page.press();
   assert.deepEqual(page.steps(), ['scan:{"scroll":false}', 'split', 'plans', 'renderPlans', 'reveal:stemPanel', 'mix', 'prepareMaster', 'master', 'ab:matched']);
   assert.equal(page.status.autoRunStatus.kind, 'ok');
-  assert.match(page.status.autoRunStatus.message, /^Split into its four parts, mixed and mastered\. In the mix: 2 of 3 planned corrections kept, the vocal level ridden in 2 places\. The master measures -12\.1 LUFS with a -1\.2 dB peak\./);
+  assert.match(page.status.autoRunStatus.message, /^Split into its four parts, mixed and mastered\. In the mix: 2 of 3 corrections kept, the vocal level ridden in 2 places\. The master measures -12\.1 LUFS with a -1\.2 dB peak\./);
   // The run is on the Forensic path with the scan's suspects kept and all four parts asked for.
   assert.equal(page.state.mixforgePath, 'forensic');
   assert.deepEqual([...page.state.audit.stemSuspects], ['vocals', 'bass']);
@@ -381,13 +479,155 @@ const troubled = { readinessScore: 62, stemsToInspect: ['vocals', 'bass'], findi
   assert.equal(page.steps().filter((step) => step === 'split').length, 1);
 }
 
+// A step started by hand is still going (its own button is off until it ends): the run does not start on top
+// of it. Two splits of one song would be two paid jobs.
+for (const busy of ['separateBtn', 'auditBtn', 'rebuildBtn', 'renderMasterBtn', 'rebuildMasterBtn', 'rebuildUseBtn']) {
+  const page = makePage({ audit: troubled });
+  page.nodes[busy].disabled = true;
+  await page.press();
+  assert.deepEqual(page.steps(), [], `nothing starts while ${busy} is busy`);
+  assert.equal(page.status.autoRunStatus.kind, 'warn');
+  assert.match(page.status.autoRunStatus.message, /^A step you started by hand is still running\. Press this again when it has finished\.$/);
+  assert.equal(page.nodes[busy].disabled, true, 'the step that is running keeps its own button');
+  assert.equal(page.nodes.autoRunBtn.disabled, false);
+  // Once that step has ended, the same press runs.
+  page.nodes[busy].disabled = false;
+  await page.press();
+  assert.ok(page.steps().includes('split'));
+}
+// The same when a split is going that no button shows (the split step says so itself).
+{
+  const page = makePage({ audit: troubled });
+  page.state.splitInFlight = true;
+  await page.press();
+  assert.deepEqual(page.steps(), []);
+  assert.match(page.status.autoRunStatus.message, /^A step you started by hand is still running/);
+}
+
+// A switched-off drop area still takes a drop. During a run the dropped file is turned away before any
+// loader sees it, and the line says so for the rest of the run. Outside a run a drop goes through as usual.
+{
+  const page = makePage({ audit: troubled });
+  const idle = page.drop();
+  assert.ok(!idle.prevented && !idle.stopped, 'no run: the drop is left to the loaders');
+  let duringRun = null;
+  let lineAfterDrop = null;
+  page.duringSplit = async () => {
+    duringRun = page.drop();
+    lineAfterDrop = page.status.autoRunStatus.message;
+  };
+  await page.press();
+  assert.ok(duringRun.prevented && duringRun.stopped, 'during a run the drop goes no further');
+  assert.match(lineAfterDrop, /^Splitting the song into its four parts.* What you dropped during this run was not loaded; drop it again once the run is done\.$/);
+  assert.equal(page.state.file.name, 'song.wav', 'the run carried on with its own file');
+  assert.match(page.status.autoRunStatus.message, /^Split into its four parts, mixed and mastered\..* What you dropped during this run was not loaded; drop it again once the run is done\.$/);
+  // The next run starts with a clean line.
+  await page.press();
+  assert.doesNotMatch(page.status.autoRunStatus.message, /What you dropped/);
+}
+
+// A file that fails to open in the middle of a run leaves nothing loaded: the run stops, says which of the
+// two things happened, and the scan button is not switched back on for a file that is not there.
+{
+  const page = makePage({ audit: troubled });
+  page.duringSplit = () => page.ctx.loadFile({ name: 'not-audio.txt', broken: true });
+  page.listeners.autoRunBtn.click();
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(page.steps(), ['scan:{"scroll":false}', 'split']);
+  assert.equal(page.status.autoRunStatus.kind, 'warn');
+  assert.match(page.status.autoRunStatus.message, /^The run was stopped: another file was chosen while it was going, and that file did not open\.$/);
+  assert.equal(page.nodes.auditBtn.disabled, true, 'nothing is loaded, so there is nothing to scan');
+  assert.equal(page.nodes.autoRunBtn.disabled, true);
+  assert.equal(page.nodes.separateBtn.disabled, false, 'everything else is unlocked');
+  assert.equal(page.status.separationStatus, undefined, 'the split of the file that is gone is not reported as a failure');
+}
+
+// A render that throws on the mix route: the Release master step says why, instead of staying on "Rendering…".
+{
+  const page = makePage({ audit: troubled, masterFails: true });
+  await page.press();
+  assert.equal(page.status.masterStatus.kind, 'error');
+  assert.match(page.status.masterStatus.message, /^Master render failed: The renderer returned no audio buffer\.$/);
+  assert.ok(page.lockedDuring.master.includes('renderMasterBtn'));
+}
+
+// A split that failed after the song was already split (a part did not download): the last line says that
+// pressing again only fetches the parts, and the split step's own line says the same.
+{
+  const page = makePage({ audit: troubled, splitFails: 'Could not download bass (503).' });
+  page.retryKind = 'fetch';
+  await page.press();
+  assert.equal(page.status.autoRunStatus.kind, 'warn');
+  assert.match(page.status.autoRunStatus.message, /Press the button again: the song itself is already split, so it only fetches the parts again and no more stems are counted\./);
+  assert.match(page.status.separationStatus.message, /^Stem separation failed: Could not download bass \(503\)\. The song itself is already split\.$/);
+}
+// ...and one the page stopped waiting for is picked up, not started again.
+{
+  const page = makePage({ audit: troubled, splitFails: 'The split is still running after 10 minutes of waiting.' });
+  page.retryKind = 'resume';
+  await page.press();
+  assert.match(page.status.autoRunStatus.message, /Press the button again in a minute: the split may still be running, and it picks that one up/);
+}
+
+// The save to the song library is only pointed at while it would work: the parts of this file, split in the
+// last hour, not saved yet.
+{
+  const page = makePage({ audit: troubled });
+  await page.press();
+  assert.doesNotMatch(page.status.autoRunStatus.message, /song library/, 'nothing to save without the library');
+  page.state.lastSeparation = { file: page.state.file, at: Date.now(), savedSongId: null };
+  await page.press();
+  assert.match(page.status.autoRunStatus.message, /Save the mix and its parts to your song library in step 3 and this song never needs splitting again\.$/);
+  page.state.lastSeparation.savedSongId = 'song-1';
+  await page.press();
+  assert.doesNotMatch(page.status.autoRunStatus.message, /song library/, 'already saved');
+  page.state.lastSeparation = { file: page.state.file, at: Date.now() - 56 * 60 * 1000, savedSongId: null };
+  await page.press();
+  assert.doesNotMatch(page.status.autoRunStatus.message, /song library/, 'the links are too old to save from');
+  page.state.lastSeparation = { file: { name: 'the-one-before.wav' }, at: Date.now(), savedSongId: null };
+  await page.press();
+  assert.doesNotMatch(page.status.autoRunStatus.message, /song library/, 'those are another file\'s parts');
+}
+
+// A mix the scan found parts to look at in, but not badly enough to split: mastered as one mix, and said
+// as that. Not a green "found nothing".
+{
+  const mild = { readinessScore: 76, stemsToInspect: ['vocals', 'bass'], findings: [{ severity: 'medium', stage: 'mix', stem: 'vocals' }, { severity: 'medium', stage: 'mix', stem: 'bass' }, { severity: 'low', stage: 'master' }] };
+  const page = makePage({ audit: mild });
+  await page.press();
+  assert.deepEqual(page.steps(), ['scan:{"scroll":false}', 'quickMaster']);
+  assert.equal(page.status.autoRunStatus.kind, 'warn');
+  assert.match(page.status.autoRunStatus.message, /^Mastered as one mix\. The scan noted problems in the vocals and bass, but not serious enough to split the song for, so they are still in the master\./);
+}
+// The measured scan, with no listening pass: the finding names no part, it lists its likely sources. The part
+// the scan asked for is named on the line, and one problem is said as one.
+{
+  const measured = { readinessScore: 84, stemsToInspect: ['vocals'], findings: [{ severity: 'medium', stage: 'mix', stem: null, candidates: [{ stem: 'vocals', likelihood: 70 }, { stem: 'drums', likelihood: 40 }] }] };
+  const page = makePage({ audit: measured });
+  await page.press();
+  assert.deepEqual(page.steps(), ['scan:{"scroll":false}', 'quickMaster']);
+  assert.equal(page.status.autoRunStatus.kind, 'warn');
+  assert.match(page.status.autoRunStatus.message, /^Mastered as one mix\. The scan noted a problem in the vocals, but not serious enough to split the song for, so it is still in the master\. To work on it anyway, choose Forensic Fix under the scan\./);
+  assert.doesNotMatch(page.status.autoRunStatus.message, /drums/);
+}
+// A problem that names no part. With no listening pass the scan files it under "other" so there is something
+// to split; the line does not turn that into a finding about the guitars and keys.
+{
+  const sourceOnly = { readinessScore: 78, stemsToInspect: ['other'], findings: [{ severity: 'high', stage: 'mix', stem: null }] };
+  const page = makePage({ audit: sourceOnly });
+  await page.press();
+  assert.equal(page.status.autoRunStatus.kind, 'warn');
+  assert.match(page.status.autoRunStatus.message, /^Mastered as one mix\. The scan listed a problem in the mix that splitting the song would not fix, so it is still in the master\./);
+  assert.doesNotMatch(page.status.autoRunStatus.message, /guitars/);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Part 3: the page wires it up, and the step-by-step buttons use the same steps.
 const html = read('../index.html');
 assert.match(html, /<button class="primary" id="autoRunBtn" type="button" disabled>Mix and master it for me<\/button>/);
 assert.match(html, /id="auditBtn" disabled>Scan only · choose each step myself<\/button>/, 'the step-by-step way in is still there');
 assert.match(html, /<input type="checkbox" id="autoRunSplit" checked>/);
-assert.match(html, /id="autoRunSplitNote">[^<]*counts as four stems \(limit: 12 an hour, 30 a day\)/);
+assert.match(html, /id="autoRunSplitNote">[^<]*counts as four stems \(limit: 12 an hour, 30 a day\)\. Untick and a single file is mastered as it is\. Stems you bring yourself are mixed either way, and never split\.</);
 assert.match(html, /id="autoRunStatus" aria-live="polite"/);
 const order = ['/js/app-musician-ux.js', '/js/app-hub-entitlement.js', '/js/app-one-click.js'].map((src) => html.indexOf(src));
 assert.ok(order.every((at) => at > 0) && order[0] < order[1] && order[1] < order[2], 'the one-click script loads after the path rule and the license check');

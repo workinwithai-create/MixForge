@@ -191,9 +191,9 @@
   const mixWidth = () => Math.max(...parts.map((p) => Math.min(2, p.buffer.numberOfChannels)));
 
   // One group as a single buffer: its files summed. `gain(part)` says how loud each file goes in (0 leaves it out).
-  function groupBuffer(role, gain, length = mixLength(), width = mixWidth()) {
-    const out = state.audioCtx.createBuffer(width, length, parts[0].buffer.sampleRate);
-    for (const part of parts) {
+  function groupBuffer(role, gain, length = mixLength(), width = mixWidth(), list = parts) {
+    const out = state.audioCtx.createBuffer(width, length, list[0].buffer.sampleRate);
+    for (const part of list) {
       if (part.role !== role) continue;
       const g = gain(part);
       if (!g) continue;
@@ -283,10 +283,6 @@
   // The stems against the song's original mix. That mix is downloaded once, only when asked for.
   async function compareWithOriginal() {
     if (!lab || !originalMix) return;
-    if ((state._stemDecodesRemaining || 0) > 0) {
-      checkLine.textContent = 'MixForge is still loading stems below. Try the comparison again in a moment.';
-      return;
-    }
     compareBtn.disabled = true;
     stopLeftover();
     try {
@@ -529,8 +525,7 @@
   // Builds the mix groups from cleaned tracks (at their fader levels plus the even turn-down, the size of the
   // loaded mix), their sum, and what was done to each track. A cleaned track is not kept: it is rendered,
   // added to its group and let go, so this costs no more memory than the groups themselves.
-  async function cleanTracks(trimDb, mix, report) {
-    const live = parts.filter((p) => !p.muted);
+  async function cleanTracks(trimDb, mix, report, live) {
     const blank = () => state.audioCtx.createBuffer(mix.numberOfChannels, mix.length, mix.sampleRate);
     const groups = Object.fromEntries(rolesWith(live).map((role) => [role, blank()]));
     const base = blank();
@@ -563,7 +558,7 @@
       }
       plans.push(plan);
       tracks.push({ name: part.label, group: part.role, instrument: plan.label, moves: plan.moves, held: plan.held, levelMatchDb: matchDb });
-      trackNote(part, clean.describe(plan));
+      trackNote(part.row, clean.describe(plan));
       await sleep(0);
     }
     return { groups, base, tracks, summary: clean.summarize(plans) };
@@ -575,13 +570,16 @@
     stopLeftover();
     say('Putting the stems together…');
     const { buffer, trimDb } = renderMix();
+    // The stems exactly as they went into this mix: which files, in which group, at which level. The mix keeps
+    // these for as long as it is loaded. Faders moved afterwards, or other stems opened on the desk, belong
+    // to the next mix, not to this one.
+    const used = parts.filter((p) => !p.muted).map((p) => ({ row: p, buffer: p.buffer, role: p.role, gainDb: p.gainDb, label: p.label }));
     const blob = await encodeWav(buffer, 24, (p) => say(`Preparing the mix… ${p}%`));
     const file = new File([blob], `${song ? (song.title || 'Song') : title()} - ${song ? 'rebuilt from stems' : 'mixed from stems'}.wav`, { type: 'audio/wav', lastModified: Date.now() });
     await loadFile(file);
     if (state.file !== file) throw new Error('MixForge could not open the mix of these stems.');
     // Later saves in this page go to this song, and Forensic Fix reuses these stems (see the wrapper below).
     if (song) state.librarySong = { id: song.id, title: song.title, sourceAssetId: null };
-    const live = parts.filter((p) => !p.muted);
     const cache = {};
     let cleaned = null;
     for (const part of parts) trackNote(part, '');
@@ -589,23 +587,25 @@
       file,
       songId: song?.id || null,
       source: song ? 'song library' : 'your stems',
-      roles: rolesWith(live),
+      roles: rolesWith(used),
       trimDb,
       cleanup: null, // { summary, tracks } once each track has been cleaned on its own
       // Called when a mix stage is about to run on these stems: Mix and master here, or Forensic Fix and
-      // "Mix and master it for me" on the loaded mix. Cleans each track when that is switched on, and makes
-      // the cleaned sum the mix the stages start from. The loaded mix itself (Original in the A/B) stays the
-      // plain sum of the stems. Safe to call again.
+      // "Mix and master it for me" on the loaded mix. Hands over the choice about riding the vocal, cleans
+      // each track when that is switched on, and makes the cleaned sum the mix the stages start from. The
+      // loaded mix itself (Original in the A/B) stays the plain sum of the stems. Safe to call again.
       async prepare(report) {
+        // The box on the desk as it stands now: it is the desk's own setting, whichever button starts the mix.
+        state.mixOptions = { ...(state.mixOptions || {}), rides: Boolean(ridesBox.checked) };
         if (!canClean() || !cleanBox.checked) {
           cleaned = null;
           run.cleanup = null;
           if (state.mixBase?.file === file) state.mixBase = null;
-          for (const part of parts) trackNote(part, '');
+          for (const part of used) trackNote(part.row, '');
           return null;
         }
         if (cleaned) return run.cleanup;
-        const result = await cleanTracks(trimDb, state.original, report);
+        const result = await cleanTracks(trimDb, state.original, report, used);
         // Another file was loaded meanwhile: this run is over, and that file gets nothing made from these stems.
         if (state.file !== file) throw new Error('Another file was loaded while the tracks were being cleaned.');
         cleaned = result;
@@ -613,14 +613,14 @@
         run.cleanup = { summary: cleaned.summary, tracks: cleaned.tracks };
         return run.cleanup;
       },
-      // Each mix group exactly as it sits in this mix: its files at their fader levels, plus the even
+      // Each mix group exactly as it sits in this mix: its files at the levels they went in at, plus the even
       // turn-down, the same length and width as the loaded mix. MixForge measures and corrects the
       // groups at the level they actually play. After prepare(), the groups are made of the cleaned tracks.
       group(role) {
         if (cleaned) return cleaned.groups[role];
         if (!cache[role]) {
           const mix = state.original;
-          cache[role] = groupBuffer(role, (part) => (part.muted ? 0 : dbToGain(part.gainDb + trimDb)), mix.length, mix.numberOfChannels);
+          cache[role] = groupBuffer(role, (part) => dbToGain(part.gainDb + trimDb), mix.length, mix.numberOfChannels, used);
         }
         return cache[role];
       },
@@ -665,10 +665,13 @@
         say('Checking the levels…');
         levelsPlan = setLevelsNow();
       }
-      state.mixOptions = { ...(state.mixOptions || {}), rides: Boolean(ridesBox.checked) };
       const trimDb = await loadRebuilt();
+      // From here on everything is about the mix just loaded. If another file is loaded meanwhile, this stops
+      // before it writes anything on that file.
+      const sameFile = mfFileGuard('these stems were being mixed');
       const run = state.libraryRebuild;
       const cleanup = await run.prepare(say);
+      sameFile();
 
       say('Measuring the mix…');
       state.mixMetrics = measureBuffer(state.original);
@@ -688,7 +691,9 @@
       reveal('stemPanel');
 
       say('Mixing: placing each group against the others…');
-      state.corrected = await rebuildCorrectedMix();
+      const corrected = await rebuildCorrectedMix();
+      sameFile();
+      state.corrected = corrected;
       state.correctedMetrics = measureBuffer(state.corrected);
       prepareMastering();
 
@@ -697,7 +702,9 @@
       state.master = null;
       state.finalMetrics = null;
       state.masterDirty = true;
-      state.master = await renderReleaseMaster();
+      const rendered = await renderReleaseMaster();
+      sameFile();
+      state.master = rendered;
       markMasterRendered(state.master);
       state.finalMetrics = measureBuffer(state.master);
       renderMetrics('finalMetrics', state.finalMetrics);
@@ -751,12 +758,15 @@
 
       // Save the master to the same song (16-bit keeps the upload small; Download release WAV still gives 24-bit).
       say(`Saving the master to “${title()}”…`);
-      const blob = await encodeWav(state.master, 16, (p) => say(`Preparing the master WAV… ${p}%`));
+      // The receipt and the master are taken now: saving takes a while, and they are this run's.
+      const savedReceipt = receiptFor({ toSong: true, kind: 'master', source });
+      const master = state.master;
+      const blob = await encodeWav(master, 16, (p) => say(`Preparing the master WAV… ${p}%`));
       await library.saveFile(song.id, {
         kind: 'master', blob: new File([blob], 'mixforge-master.wav', { type: 'audio/wav' }),
-        label: 'MixForge master', durationSec: state.master.duration, source,
+        label: 'MixForge master', durationSec: master.duration, source,
       });
-      lastReceipt = receiptFor({ toSong: true, kind: 'master', source });
+      lastReceipt = savedReceipt;
       done(`Mixed and mastered${trimNote(trimDb)}, and saved to “${title()}” as its release master. Listen below, or download the 24-bit WAV.`, 'ok');
     } catch (error) {
       console.error('[MixForge] mix and master failed', error);
@@ -861,7 +871,6 @@
         return;
       }
       const ctx = await ensureAudioContext(false);
-      state._stemDecodesRemaining = 0; // these decodes are not a separation, so keep their own length
       const loaded = [];
       for (const [i, { name, asset }] of picked.entries()) {
         const blob = await downloadStem(asset, name, i + 1, picked.length);
@@ -913,7 +922,6 @@
     }
     try {
       const ctx = await ensureAudioContext(false);
-      state._stemDecodesRemaining = 0; // these decodes are not a separation, so keep their own length
       const loaded = [];
       let bytes = 0;
       for (const [i, file] of files.entries()) {
@@ -978,8 +986,6 @@
         outputs[role] = url;
         setTimeout(() => URL.revokeObjectURL(url), 30 * 60 * 1000);
       }
-      // The separate step decodes each stem once; the upload module's decode hook lines them up with the mix.
-      state._stemDecodesRemaining = stems.length;
       state.separationInfo = { engine: run.source, mode: run.songId ? 'saved stems' : 'stems from your DAW' };
       return outputs;
     };

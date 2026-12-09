@@ -19,7 +19,7 @@ Thesis: evidence-first, conservative repairs, show measured change (loudness, pe
 ## Two ways in, one mix stage
 
 1. **One finished mix.** Drop it in and press **Mix and master it for me**, or scan it and choose each step yourself. Quick Master masters the stereo file. If the mix needs stem work, MixForge splits it once into all four parts (vocals, drums, bass, other), keeps all four, and mixes from those.
-2. **Your own stems from your DAW.** "Or bring your stems" in the load panel, or drop several files at once. Each file is read in the browser (nothing is uploaded, nothing is split), given one of the four mix groups from its name (you can change it), and mixed from there. Up to 24 files; export each one from the very start of the song.
+2. **Your own stems from your DAW.** "Or bring your stems" in the load panel, or drop several files at once. Each file is read in the browser (nothing is uploaded, nothing is split), given one of the four mix groups from its name (you can change it), and mixed from there. Up to 24 files; export each one from the very start of the song. The mix you load keeps the stems it was made from, at the levels and groups they had then; a fader moved afterwards belongs to the next mix.
 
 Either way the same mix stage runs before mastering, so the master has something that is ready for it:
 
@@ -36,13 +36,15 @@ The level ranges and ride limits are product heuristics, written down in `js/app
 **Mix and master it for me** runs the steps in order: scan, split into the four parts only if the scan says the song needs it, mix, master, verify. It adds no processing of its own. Each step is the same function the step-by-step buttons call, every panel is filled in as usual, and the result is what the same choices give by hand. "Scan only · choose each step myself" is the step-by-step way, unchanged.
 
 - **When it splits.** The same rule as the recommended path card: the scan found mix problems that need the parts. A clean mix is mastered as one mix and nothing is split.
-- **What a split costs** is written next to the button: a few minutes, and four stems against the hourly and daily limit. Untick the box to always master the mix as it is.
+- **What a split costs** is written next to the button: a few minutes, and four stems against the hourly and daily limit. Untick the box and a single file is mastered as it is; stems you bring yourself are mixed either way and never split.
 - **If the split cannot happen** (box unticked, the license has no stems, or the job fails) the mix is mastered as it was, and the last line says so and names the parts whose problems are still in it. It is never passed off as a mix.
 - **The same song is not split twice.** Press the button again and the parts already split in this page are mixed again. Loading another file clears them; saving to the song library keeps them for good.
-- **The last line** says what was done, how many of the planned corrections were kept, the master's loudness and peak, and whether it passed its release checks.
+- **A split that fails part of the way is not started again.** If the parts did not download, the next press fetches them from the same split (its links are good for about an hour). If the page stopped waiting for the job, the next press picks the same job up. Either way no more stems are counted, and the line under the button says which of the two it will do.
+- **A run belongs to the file it started on.** While it is going, the step-by-step buttons and the drop area are held, and a file dropped anyway is turned away with a line. If another file is loaded all the same, every step stops before it writes anything, the new file starts clean, and the line says the run was stopped. The button does not start on top of a step you started by hand.
+- **The last line** says what was done, how many of the corrections tried were kept, the master's loudness and peak, and whether it passed its release checks. A mix that was mastered whole with problems the scan noted says so and names the parts the scan pointed at; it is not reported as clean.
 - The scan is free. Mixing and mastering need a license, as before.
 
-The decisions are pure functions in `js/app-one-click.js` (`mfPlanAutoRun`, `mfAutoRunOutcome`), tested in `tests/one-click-smoke.mjs`.
+The decisions are pure functions in `js/app-one-click.js` (`mfPlanAutoRun`, `mfAutoRunOutcome`), tested in `tests/one-click-smoke.mjs`. `tests/one-click-real-steps-smoke.mjs` runs the button with the real scan, split, plan and master steps behind it and loads another file at each point; `tests/split-job-smoke.mjs` runs the real upload-and-split job against a stand-in service.
 
 ### Each track on its own, before the groups
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { installFileGuard } from './support/file-guard.mjs';
 
 // "Bring your stems from your DAW": runs the real desk module against a fake page and fake Web Audio.
 // Stem files are read in the browser, sorted into four mix groups, level-checked, mixed and mastered.
@@ -76,6 +77,7 @@ globalThis.decodeAudioDataSafe = async (_ctx, bytes) => {
 };
 globalThis.state = { audioCtx: { currentTime: 0, destination: {}, createBuffer: (c, l, r) => new FakeBuffer(c, l, r) }, file: null, stemBuffers: {} };
 globalThis.ensureAudioContext = async () => globalThis.state.audioCtx;
+installFileGuard(); // the page's real guard: a step stops if another file is loaded while it runs
 globalThis.OfflineCtx = null;
 globalThis.dbToGain = (db) => Math.pow(10, db / 20);
 globalThis.normalizeStemName = (s) => ({ guitars: 'other', keys: 'other' }[s] || s);
@@ -205,11 +207,66 @@ await fire(byId('rebuildMasterBtn'), 'click');
 assert.deepEqual(calls.slice(2, 4), ['plans:vocals+drums+bass+other', 'mix:rides=false']);
 assert.ok(Math.abs(state.stemBuffers.drums.getChannelData(0)[at] - snare * trim) < 1e-6, 'the drums group is now the snare alone');
 assert.ok(Math.abs(state.stemBuffers.other.getChannelData(0)[at] - (kick + audio['Coal_Gtr L.wav'].data[0][at]) * trim) < 1e-6, 'the kick moved to "other"');
+
+// 5b. Another file is loaded while the desk is mixing these stems (the file picker, a song opened from the
+// library). Nothing of this mix is put on that file, and the desk says that its own run stopped.
+{
+  const realMix = globalThis.rebuildCorrectedMix;
+  const realMaster = globalThis.renderReleaseMaster;
+  const realError = console.error;
+  console.error = () => {}; // the desk logs the stop it is about to show
+  const intruder = new File([], 'something-else.wav');
+  // What the page's loader does to the state when a file is loaded.
+  const loadIntruder = () => Object.assign(state, { file: intruder, original: wave(90, 0.1), corrected: null, master: null, finalMetrics: null, masterDirty: true, stemBuffers: {}, audit: null });
+
+  globalThis.rebuildCorrectedMix = async () => { loadIntruder(); return wave(50, 0.3); };
+  calls.length = 0;
+  await fire(byId('rebuildMasterBtn'), 'click');
+  assert.ok(!calls.includes('master'), 'no master is rendered from a mix that has no file any more');
+  assert.equal(state.file, intruder);
+  assert.equal(state.corrected, null, 'the mix of the stems is not put on the other file');
+  assert.equal(state.master, null);
+  assert.equal(text('rebuildStatusLine'), 'Mix and master stopped: A different file was loaded while these stems were being mixed.');
+  assert.equal(byId('rebuildMasterBtn').disabled, false);
+  assert.ok(hidden('rebuildReceiptBtn'), 'a run that stopped has no receipt');
+  globalThis.rebuildCorrectedMix = realMix;
+
+  globalThis.renderReleaseMaster = async () => { loadIntruder(); return wave(50, 0.5); };
+  await fire(byId('rebuildMasterBtn'), 'click');
+  assert.equal(state.file, intruder);
+  assert.equal(state.master, null, 'the master of the stems is not put on the other file');
+  assert.equal(state.finalMetrics, null);
+  assert.equal(state.masterDirty, true);
+  assert.equal(text('rebuildStatusLine'), 'Mix and master stopped: A different file was loaded while these stems were being mixed.');
+  assert.ok(hidden('rebuildReceiptBtn'));
+  globalThis.renderReleaseMaster = realMaster;
+  console.error = realError;
+
+  // A group whose only file is muted is not one of the mix's groups: the mix stage is not handed silence.
+  const muteBass = byLabel('Mute Coal_Bass DI');
+  muteBass.checked = true;
+  await fire(muteBass, 'change');
+  await fire(byId('rebuildUseBtn'), 'click');
+  assert.deepEqual(state.libraryRebuild.roles, ['vocals', 'drums', 'other']);
+  muteBass.checked = false;
+  await fire(muteBass, 'change');
+}
 byId('rebuildRides').checked = true;
 
 // 6. "Load as one mix only", then Forensic Fix: the groups on the desk are used. The song is never split.
 await fire(byId('rebuildUseBtn'), 'click');
 assert.match(text('rebuildStatusLine'), /mix of these stems is loaded/);
+const loadedTrim = dbToGain(state.libraryRebuild.trimDb);
+// The loaded mix keeps the stems as they went into it. A fader moved, a file muted or a group changed after
+// that belongs to the next mix: the parts handed to the mix stage are still the ones this mix is made of.
+const voxFader = byLabel('Coal_Lead Vox level');
+voxFader.value = '-12';
+await fire(voxFader, 'input');
+const snareGroup = byLabel('Mix group for Coal_Snare');
+snareGroup.value = 'other';
+await fire(snareGroup, 'change');
+// The last mix here was made with the vocal ride switched off. The box is on again now, and the box is what counts.
+assert.equal(state.mixOptions.rides, false);
 const asked = ['vocals', 'drums'];
 const progress = [];
 encodes.length = 0;
@@ -220,6 +277,21 @@ assert.deepEqual(Object.keys(outputs), ['vocals', 'drums', 'bass', 'other']);
 assert.match(progress[0], /Using the stems already on the desk\. No new separation/);
 assert.equal(encodes.length, 4);
 assert.equal(state.separationInfo.engine, 'your stems');
+assert.ok(Math.abs(encodes[0].buffer.getChannelData(0)[at] - audio['Coal_Lead Vox.wav'].data[0][at] * loadedTrim) < 1e-6, 'the vocal at the level it went into this mix, not where the fader is now');
+assert.ok(Math.abs(encodes[1].buffer.getChannelData(0)[at] - snare * loadedTrim) < 1e-6, 'the snare is still in the drums group of this mix');
+const groupsNow = encodes.reduce((sum, e) => sum + e.buffer.getChannelData(0)[at], 0);
+assert.ok(Math.abs(groupsNow - state.original.getChannelData(0)[at]) < 1e-6, 'so the parts still add up to the loaded mix');
+assert.equal(state.mixOptions.rides, true, 'the ride choice on the desk goes with the stems, whichever button starts the mix');
+byId('rebuildRides').checked = false;
+await separateRequiredStems(['vocals'], () => {});
+assert.equal(state.mixOptions.rides, false);
+byId('rebuildRides').checked = true;
+voxFader.value = '0';
+await fire(voxFader, 'input');
+snareGroup.value = 'drums';
+await fire(snareGroup, 'change');
+const loadedRun = state.libraryRebuild;
+const loadedFile = state.file;
 // Any other loaded file still goes to a real separation.
 state.file = new File([], 'a-finished-mix.wav');
 await separateRequiredStems(['vocals'], () => {});
@@ -228,6 +300,10 @@ assert.equal(realSeparations, 1);
 // 7. A buried vocal: "Set levels for me" raises it on the fader, says why, and can be undone.
 await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Quiet Vox.wav', 'Coal_Kick.wav', 'Coal_Bass DI.wav', 'Coal_Gtr L.wav') } });
 assert.match(text('rebuildStatusLine'), /^4 stems ready/);
+// Other stems on the desk do not become the parts of the mix that was loaded before them.
+assert.equal(loadedRun.file, loadedFile);
+assert.deepEqual(loadedRun.roles, ['vocals', 'drums', 'bass', 'other']);
+assert.ok(Math.abs(loadedRun.group('vocals').getChannelData(0)[at] - audio['Coal_Lead Vox.wav'].data[0][at] * loadedTrim) < 1e-6, 'still the lead vocal that mix was made from, not the quiet one opened since');
 assert.ok(hidden('rebuildReceiptBtn'), 'a new set of stems starts with a clean desk');
 const voxLevel = byLabel('Coal_Quiet Vox level');
 assert.equal(voxLevel.value, '0');

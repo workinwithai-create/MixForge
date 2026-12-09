@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { installFileGuard } from './support/file-guard.mjs';
 
 // Runs the real rebuild page module against a tiny fake page and fake Web Audio, end to end:
 // open a song's stems, set a level, mix it in MixForge, reuse the stems for Forensic Fix, save to the song.
@@ -100,6 +101,7 @@ globalThis.state = {
   file: null, stemBuffers: {},
 };
 globalThis.ensureAudioContext = async () => globalThis.state.audioCtx;
+installFileGuard(); // the page's real guard: a step stops if another file is loaded while it runs
 globalThis.OfflineCtx = null;
 globalThis.$ = (id) => (id === 'loadPanel' ? loadPanel : null);
 globalThis.dbToGain = (db) => Math.pow(10, db / 20);
@@ -190,7 +192,9 @@ const outputs = await separateRequiredStems(requested, (message) => notes.push(m
 assert.equal(realSeparations, 0);
 assert.ok(outputs.vocals.startsWith('blob:') && outputs.bass.startsWith('blob:') && outputs.other.startsWith('blob:'));
 assert.deepEqual(requested, ['vocals', 'bass', 'other'], 'every saved stem goes to the stem stage');
-assert.equal(state._stemDecodesRemaining, 3, 'the decode hook lines the stems up with the rebuilt mix');
+// Lining a part up with the mix is the split step's own job now. Nothing is left behind that would resample
+// some other decode on the page (the next file loaded, the original mix fetched for the comparison).
+assert.equal('_stemDecodesRemaining' in state, false);
 assert.match(notes[0], /Using the stems already saved on this song\. No new separation/);
 // ...and each one is handed over at its level in the rebuilt mix, so MixForge measures it where it actually plays.
 assert.equal(encodes.length, 3);
@@ -368,14 +372,6 @@ console.log('stem rebuild mix-and-master smoke ok');
   assert.equal(fetched.includes(ids.mix), false, 'the original mix is not downloaded until asked for');
   assert.ok(!hidden('rebuildCompareBtn'), 'a song with its original mix offers the comparison');
   assert.ok(hidden('rebuildLeftoverBtn'));
-
-  // While MixForge is lining up stems for a Forensic Fix, the comparison waits instead of disturbing it.
-  state._stemDecodesRemaining = 2;
-  await fire(byId('rebuildCompareBtn'), 'click');
-  assert.match(byId('rebuildCheckLine').textContent, /still loading stems/);
-  assert.equal(state._stemDecodesRemaining, 2);
-  assert.equal(fetched.includes(ids.mix), false);
-  state._stemDecodesRemaining = 0;
 
   // Levels on the sliders do not change the check: it asks whether the saved files hold the whole song.
   const drumSlider = byAttr('aria-label', 'drums level');

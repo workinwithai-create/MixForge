@@ -346,6 +346,7 @@ async function mfStartQuickMaster() {
     setStatus('auditStatus', `Quick Master needs Hub access (${gate.reason}).`, 'error');
     return;
   }
+  const sameFile = mfFileGuard('this one was being mastered');
   state.mixforgePath = 'quick';
   mfSetPipeline('quick');
   mfUpdateMasterCopy();
@@ -365,7 +366,10 @@ async function mfStartQuickMaster() {
   try {
     $('renderMasterBtn').disabled = true;
     setStatus('masterStatus', 'Quick Master rendering tonal balance, loudness, and true-peak-safe limiting…', 'busy');
-    state.master = await renderReleaseMaster();
+    const rendered = await renderReleaseMaster();
+    // A master of the file that was loaded before never goes on the one loaded now.
+    sameFile();
+    state.master = rendered;
     markMasterRendered(state.master);
     state.finalMetrics = measureBuffer(state.master);
     renderMetrics('finalMetrics', state.finalMetrics);
@@ -378,6 +382,7 @@ async function mfStartQuickMaster() {
     setStatus('auditStatus', 'Quick Master complete. Press B to flip A/B while listening.', 'ok');
     $('previewBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (error) {
+    if (error?.staleFile) return;
     console.error(error);
     setStatus('masterStatus', `Quick Master failed: ${error.message}`, 'error');
     setStatus('auditStatus', `Quick Master failed: ${error.message}`, 'error');

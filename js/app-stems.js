@@ -39,6 +39,9 @@ function validateStemPlans(value, fallback) {
 }
 
 async function buildStemPlans() {
+  // The plans are for the parts of the file loaded now. If another file is loaded while they are being made,
+  // nothing is written: every layer built on this step stops with it.
+  const sameFile = mfFileGuard('the mix of this one was being planned');
   const metricsByStem = {};
   const fallback = {};
   for (const [stem, buffer] of Object.entries(state.stemBuffers)) {
@@ -47,8 +50,10 @@ async function buildStemPlans() {
   }
   try {
     const ai = await requestAI({ phase: 'stems', stems: metricsByStem, mixMetrics: state.mixMetrics, notes: $('notes').value.trim() });
+    sameFile();
     state.stemPlans = validateStemPlans(ai, fallback);
   } catch (error) {
+    sameFile();
     console.warn('AI stem planning unavailable; using measured rules.', error);
     state.stemPlans = fallback;
   }
@@ -171,15 +176,20 @@ async function rebuildCorrectedMix() {
 }
 
 $('rebuildBtn').addEventListener('click', async () => {
+  const sameFile = mfFileGuard('this one was being mixed');
   $('rebuildBtn').disabled = true;
   setStatus('rebuildStatus', 'Rendering level-matched parallel repairs while preserving the original vocals and instruments…', 'busy');
   try {
-    state.corrected = await rebuildCorrectedMix();
+    const corrected = await rebuildCorrectedMix();
+    sameFile();
+    state.corrected = corrected;
     state.correctedMetrics = measureBuffer(state.corrected);
     setStatus('rebuildStatus', 'Corrective mix rebuilt with source-preservation safeguards. Preparing the mastering chain.', 'ok');
     prepareMastering();
     $('masterPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {
+    // Another file was loaded: this mix is of a song that is gone, and nothing is said about it.
+    if (error?.staleFile) return;
     console.error(error);
     setStatus('rebuildStatus', `Could not rebuild the mix: ${error.message}`, 'error');
   } finally {

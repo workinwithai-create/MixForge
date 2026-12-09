@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { installFileGuard } from './support/file-guard.mjs';
 
 // Stems from a DAW: each track is cleaned on its own before the groups are mixed.
 // Runs the real desk module and the real cleaning rules against a fake page and fake Web Audio. The render
@@ -74,6 +75,7 @@ const file = (name) => new File([new TextEncoder().encode(name)], name, { type: 
 globalThis.decodeAudioDataSafe = async (_ctx, bytes) => audio[new TextDecoder().decode(bytes)];
 globalThis.state = { audioCtx: { currentTime: 0, destination: {}, createBuffer: (c, l, r) => new FakeBuffer(c, l, r) }, file: null, stemBuffers: {} };
 globalThis.ensureAudioContext = async () => globalThis.state.audioCtx;
+installFileGuard(); // the page's real guard: a step stops if another file is loaded while it runs
 globalThis.OfflineCtx = null;
 globalThis.sleep = async () => {};
 globalThis.dbToGain = (db) => Math.pow(10, db / 20);
