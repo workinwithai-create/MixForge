@@ -138,8 +138,15 @@ function bufferRms(buffer) {
   return Math.sqrt(sum / Math.max(1, count));
 }
 
+// The mix a mix stage starts from. Normally that is the loaded mix. Stems brought to the desk can hand over
+// the same mix with each track cleaned first (app-stem-rebuild.js); it only counts for the file it was made from.
+function mfMixStart() {
+  const base = state.mixBase;
+  return base && base.file === state.file && base.buffer ? base.buffer : state.original;
+}
+
 async function rebuildCorrectedMix() {
-  const out = cloneBuffer(state.original);
+  const out = cloneBuffer(mfMixStart());
   const wet = 0.28;
   for (const [stem, originalStem] of Object.entries(state.stemBuffers)) {
     const plan = state.stemPlans[stem];

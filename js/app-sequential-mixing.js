@@ -514,6 +514,8 @@
     return found;
   }
 
+  const mixStart = () => (typeof mfMixStart === 'function' ? mfMixStart() : state.original);
+
   function canSnapshot(stageCount) {
     if (!state.original) return false;
     const bytes = state.original.length * state.original.numberOfChannels * 4 * Math.max(1, stageCount);
@@ -538,8 +540,10 @@
     const baseline = state.mixMetrics || measureBuffer(state.original);
     const keep = canSnapshot(seq.plan.stages.length + 1);
 
-    let working = cloneBuffer(state.original);
-    let workingMetrics = baseline;
+    // The stages start from the loaded mix, or from the same mix with each track cleaned first (stems from a DAW).
+    const start = mixStart();
+    let working = cloneBuffer(start);
+    let workingMetrics = start === state.original ? baseline : measureBuffer(start);
     let leadMargin = null;
     const mixed = {};
     seq.stages = [];
@@ -683,7 +687,7 @@
     if (!index) return state.original;
     if (seq.snapshots[index]) return seq.snapshots[index];
     if (seq.audition.cache[index]) return seq.audition.cache[index];
-    let working = cloneBuffer(state.original);
+    let working = cloneBuffer(mixStart());
     const placed = {};
     for (const stage of seq.stages) {
       if (stage.index > index) break;

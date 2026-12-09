@@ -23,6 +23,7 @@ Thesis: evidence-first, conservative repairs, show measured change (loudness, pe
 
 Either way the same mix stage runs before mastering, so the master has something that is ready for it:
 
+- **Each track on its own** (stems from your DAW). Before the tracks are grouped, each one is measured and what is not the instrument is taken out. See below.
 - **Levels.** A part that is clearly out of range is moved on its fader, where you can see, hear and undo it: a band part that is close to inaudible, or a vocal more than 6 LU under or over the band. At most 6 dB in total, with the reason in words. A fader you set yourself is never moved.
 - **EQ and dynamics.** Each group is placed against the ones already placed: the lead first, then what competes with it, then the low end, then the groove. A move that leaves the mix measuring worse is halved, then undone.
 - **Automation.** The lead vocal's level is ridden phrase by phrase: lifted where it drops under the band, eased where it jumps out, up to +3 / −2 dB, ramped. Kept only if the mix does not measure worse.
@@ -42,6 +43,22 @@ The level ranges and ride limits are product heuristics, written down in `js/app
 - The scan is free. Mixing and mastering need a license, as before.
 
 The decisions are pure functions in `js/app-one-click.js` (`mfPlanAutoRun`, `mfAutoRunOutcome`), tested in `tests/one-click-smoke.mjs`.
+
+### Each track on its own, before the groups
+
+For stems from a DAW, the mix stage starts one step earlier: each file is treated as the single track it is, before it joins its mix group. Only what is not the instrument is taken out.
+
+- **Rumble under the instrument.** The file name says which instrument it is inside its group (kick, snare, hi-hat, lead or backing vocal, electric or acoustic guitar, keys, strings…), and each has a frequency below which it has nothing to say: 80 Hz for a lead vocal, 90 Hz for a snare, 300 Hz for hi-hats, 70 Hz for a guitar, 40 Hz for keys. If the track carries energy an octave under that, it is high-passed there. A kick, a bass, a whole drum kit and effects are never high-passed.
+- **It errs on the side of leaving a track alone.** A track with a good part of its energy just under that frequency keeps its low end: a low-tuned guitar, a bass voice, a bass part filed as a guitar. The row says so.
+- **A DC offset** is filtered out, and **s sounds that flare** on a vocal track are de-essed, on the same measurements MixForge already uses.
+- **The tone of a track is not changed here, and nothing is compressed.** MixForge's tonal rules compare frequency bands, and on a single instrument that only measures its register. Tone and dynamics are shaped at the group stage, where every move is checked against the whole mix.
+- **Each track keeps its level** (matched after cleaning, by at most 1.5 dB), so the balance you set does not move.
+- **What you hear as "Original"** in the A/B is still your stems as you delivered them. The mix stages start from the cleaned tracks.
+- Each track's row says what was done to it and what was left alone, and the receipt lists every move with its reason. Untick "Clean each track on its own first" to skip it.
+
+Songs from the library arrive as the four mix groups, not single tracks, so this step does not run for them.
+
+The rules are pure functions in `js/app-track-clean-core.js`, tested in `tests/track-clean-core-smoke.mjs` and, on the desk, in `tests/track-clean-desk-smoke.mjs`. The frequencies and thresholds are product heuristics, written down there.
 
 ## Songs and stems
 

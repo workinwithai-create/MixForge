@@ -8,7 +8,8 @@
 // Either way each stem gets a level, Mute and Solo, and sits in one of four mix groups (vocals, drums, bass,
 // other). A stem check says whether the stems line up and, when a library song still has its original mix,
 // whether they add back up to it (with what they leave out playable). Then the member can
-//   - "Mix and master": no separation at all. MixForge fixes levels that are clearly off, places each group
+//   - "Mix and master": no separation at all. MixForge fixes levels that are clearly off, cleans each track
+//     on its own (stems from a DAW only: rumble under the instrument, DC, harsh s sounds), places each group
 //     against the others (EQ, dynamics), rides the lead vocal, renders the release master, and, for a library
 //     song, saves that master to the same song when it passes the same hard checks as Download release WAV.
 //     One receipt covers the run: stems and levels, the stem check, every correction with its verdict, the master;
@@ -21,6 +22,7 @@
   const core = globalThis.MixForgeStemRebuildCore;
   const lab = globalThis.MixForgeStemReliability || null; // the stem check; the mixer works without it
   const auto = globalThis.MixForgeAutoMix || null; // level fixes and rides; the mixer works without it
+  const clean = globalThis.MixForgeTrackClean || null; // each track on its own before the groups; the mixer works without it
   if (!core || typeof loadFile !== 'function') return;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const params = new URLSearchParams(location.search);
@@ -82,9 +84,11 @@
     box.checked = true;
     label.append(box, document.createTextNode(` ${text}`));
     options.append(label);
+    box.optionLabel = label;
     return box;
   };
   const fixLevelsBox = optionBox('rebuildFixLevels', 'Fix levels that are clearly off', 'Before mixing, raise a part that is close to inaudible and bring a buried or overpowering vocal back into range. At most 6 dB.');
+  const cleanBox = optionBox('rebuildCleanTracks', 'Clean each track on its own first', 'Before the tracks are grouped, each one is measured on its own, and what is not the instrument is taken out: rumble under it, a DC offset, s sounds that flare on a voice. The tone of a track is not changed, and each track keeps its level.');
   const ridesBox = optionBox('rebuildRides', 'Ride the vocal (automation)', 'After the stems are placed, lift the phrases that drop under the band and ease the ones that jump out. A few dB at most.');
   const actions = make('div', { class: 'actions rebuild-actions hidden', id: 'rebuildActions' });
   const playBtn = make('button', { class: 'secondary', type: 'button', id: 'rebuildPlayBtn' }, '▶ Play together');
@@ -105,7 +109,8 @@
   }
 
   const say = (message, kind = 'busy') => { status.textContent = message; status.className = `status ${kind}`.trim(); };
-  const sayBelow = (message, kind = 'busy') => { saveStatus.textContent = message; saveStatus.className = `status ${kind}`.trim(); };
+  const sayBelow = (message, kind = 'busy') => { saveStatus.textContent = message; saveStatus.className = `status ${kind}`.trim(); cleanLine = false; };
+  let cleanLine = false; // the line under the buttons is the last run's "tracks cleaned" summary
 
   let song = null; // the library song, when the stems come from one
   let local = null; // { title } when the stems are the member's own files
@@ -428,10 +433,13 @@
           pick.append(option);
         }
         pick.value = part.role;
-        pick.addEventListener('change', () => { part.role = ROLES.includes(pick.value) ? pick.value : 'other'; describeGroups(); checkStemsAlone(); });
+        pick.addEventListener('change', () => { part.role = ROLES.includes(pick.value) ? pick.value : 'other'; trackNote(part, ''); describeGroups(); checkStemsAlone(); });
         row.append(pick);
       }
       row.append(slider, value, toggles);
+      // What cleaning this track on its own did, once a mix has been made.
+      part.noteLine = make('small', { class: 'rebuild-track-note hidden' });
+      row.append(part.noteLine);
       rows.append(row);
     }
   }
@@ -508,6 +516,59 @@
     mixChanged();
   }
 
+  // ---- Each track on its own, before the groups. Only for stems brought from a DAW: a library song's stems
+  // came out of a splitter, and the group stage treats those more cautiously.
+  const canClean = () => Boolean(local && clean && typeof fallbackStemPlan === 'function'
+    && typeof renderProcessedBuffer === 'function' && typeof measureLUFS === 'function');
+  function trackNote(part, text) {
+    if (!part.noteLine) return;
+    part.noteLine.textContent = text;
+    show(part.noteLine, Boolean(text));
+  }
+
+  // Builds the mix groups from cleaned tracks (at their fader levels plus the even turn-down, the size of the
+  // loaded mix), their sum, and what was done to each track. A cleaned track is not kept: it is rendered,
+  // added to its group and let go, so this costs no more memory than the groups themselves.
+  async function cleanTracks(trimDb, mix, report) {
+    const live = parts.filter((p) => !p.muted);
+    const blank = () => state.audioCtx.createBuffer(mix.numberOfChannels, mix.length, mix.sampleRate);
+    const groups = Object.fromEntries(rolesWith(live).map((role) => [role, blank()]));
+    const base = blank();
+    const tracks = [];
+    const plans = [];
+    for (const [index, part] of live.entries()) {
+      report?.(`Cleaning each track on its own… ${index + 1} of ${live.length}: ${part.label}`);
+      const metrics = measureBuffer(part.buffer);
+      const { kind } = clean.guessInstrument(part.label, part.role);
+      const lowEnd = clean.measureLowEnd(channelsOf(part.buffer), part.buffer.sampleRate, kind);
+      const plan = clean.planTrack({ kind, rumbleDb: lowEnd?.rumbleDb ?? null, bodyDb: lowEnd?.bodyDb ?? null, baseOperations: fallbackStemPlan(part.role, metrics).operations });
+      let audio = part.buffer;
+      let matchDb = 0;
+      if (plan.operations.length) {
+        audio = await renderProcessedBuffer(part.buffer, plan.operations);
+        // Back to the loudness it had, so cleaning never changes the balance.
+        matchDb = clean.matchGainDb(metrics.lufs, measureLUFS(audio));
+      }
+      const gain = dbToGain(part.gainDb + trimDb + matchDb);
+      for (let c = 0; c < mix.numberOfChannels; c++) {
+        const src = audio.getChannelData(Math.min(c, audio.numberOfChannels - 1));
+        const group = groups[part.role].getChannelData(c);
+        const sum = base.getChannelData(c);
+        const n = Math.min(src.length, group.length);
+        for (let i = 0; i < n; i++) {
+          const v = src[i] * gain;
+          group[i] += v;
+          sum[i] += v;
+        }
+      }
+      plans.push(plan);
+      tracks.push({ name: part.label, group: part.role, instrument: plan.label, moves: plan.moves, held: plan.held, levelMatchDb: matchDb });
+      trackNote(part, clean.describe(plan));
+      await sleep(0);
+    }
+    return { groups, base, tracks, summary: clean.summarize(plans) };
+  }
+
   // Sum the stems at their levels and make that the loaded mix. Returns the even turn-down in dB.
   async function loadRebuilt() {
     stopPreviewTogether();
@@ -522,16 +583,41 @@
     if (song) state.librarySong = { id: song.id, title: song.title, sourceAssetId: null };
     const live = parts.filter((p) => !p.muted);
     const cache = {};
-    state.libraryRebuild = {
+    let cleaned = null;
+    for (const part of parts) trackNote(part, '');
+    const run = {
       file,
       songId: song?.id || null,
       source: song ? 'song library' : 'your stems',
       roles: rolesWith(live),
       trimDb,
+      cleanup: null, // { summary, tracks } once each track has been cleaned on its own
+      // Called when a mix stage is about to run on these stems: Mix and master here, or Forensic Fix and
+      // "Mix and master it for me" on the loaded mix. Cleans each track when that is switched on, and makes
+      // the cleaned sum the mix the stages start from. The loaded mix itself (Original in the A/B) stays the
+      // plain sum of the stems. Safe to call again.
+      async prepare(report) {
+        if (!canClean() || !cleanBox.checked) {
+          cleaned = null;
+          run.cleanup = null;
+          if (state.mixBase?.file === file) state.mixBase = null;
+          for (const part of parts) trackNote(part, '');
+          return null;
+        }
+        if (cleaned) return run.cleanup;
+        const result = await cleanTracks(trimDb, state.original, report);
+        // Another file was loaded meanwhile: this run is over, and that file gets nothing made from these stems.
+        if (state.file !== file) throw new Error('Another file was loaded while the tracks were being cleaned.');
+        cleaned = result;
+        state.mixBase = { file, buffer: cleaned.base };
+        run.cleanup = { summary: cleaned.summary, tracks: cleaned.tracks };
+        return run.cleanup;
+      },
       // Each mix group exactly as it sits in this mix: its files at their fader levels, plus the even
       // turn-down, the same length and width as the loaded mix. MixForge measures and corrects the
-      // groups at the level they actually play.
+      // groups at the level they actually play. After prepare(), the groups are made of the cleaned tracks.
       group(role) {
+        if (cleaned) return cleaned.groups[role];
         if (!cache[role]) {
           const mix = state.original;
           cache[role] = groupBuffer(role, (part) => (part.muted ? 0 : dbToGain(part.gainDb + trimDb)), mix.length, mix.numberOfChannels);
@@ -539,6 +625,7 @@
         return cache[role];
       },
     };
+    state.libraryRebuild = run;
     return trimDb;
   }
 
@@ -571,6 +658,7 @@
     useBtn.disabled = true;
     lastReceipt = null;
     receiptBtn.classList.add('hidden');
+    if (cleanLine) sayBelow('', ''); // what the last run cleaned says nothing about this one
     try {
       let levelsPlan = null;
       if (fixLevelsBox.checked && auto) {
@@ -580,6 +668,7 @@
       state.mixOptions = { ...(state.mixOptions || {}), rides: Boolean(ridesBox.checked) };
       const trimDb = await loadRebuilt();
       const run = state.libraryRebuild;
+      const cleanup = await run.prepare(say);
 
       say('Measuring the mix…');
       state.mixMetrics = measureBuffer(state.original);
@@ -631,6 +720,7 @@
         trimDb, targetLufs: target, gate: gateResult, saved,
         parts: parts.map((p) => ({ name: p.name, role: p.role, assetId: p.asset?.id || null, gainDb: p.gainDb, muted: p.muted })),
         levels: { fixedByMixForge: levelMoves.map((m) => ({ ...m })), vocalAgainstBandLu: levelsPlan?.lead || null },
+        tracks: cleanup,
         stemCheck: stemCheck?.receipt || null,
         corrections: globalThis.mixForgeCriticGate?.receipts || [],
         masterPlan: state.masterPlan, finalMetrics: state.finalMetrics,
@@ -639,6 +729,10 @@
       const done = (text, kind) => {
         receiptBtn.classList.remove('hidden');
         say(text, kind);
+        if (cleanup) {
+          sayBelow(`${cleanup.summary} What was done to each one is on its row above.`, 'ok');
+          cleanLine = true;
+        }
         $('verifyPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       };
       if (!song) {
@@ -748,6 +842,7 @@
     if (lab && stemCheck) show(check, true);
     show(levels, Boolean(auto) && typeof measureLUFS === 'function');
     show(options, Boolean(auto));
+    show(cleanBox.optionLabel, canClean());
     show(saveBtn, Boolean(song));
     show(libLink, Boolean(song));
     show(actions, true);
@@ -874,6 +969,7 @@
       // The caller loops over this same list, so set it to the groups on the desk in place.
       stems.splice(0, stems.length, ...saved);
       onProgress?.(`Using the stems already ${run.songId ? 'saved on this song' : 'on the desk'}. No new separation${missing.length ? ` (there is no ${missing.join(', ')} here)` : ''}.`);
+      await run.prepare?.((message) => onProgress?.(message));
       const outputs = {};
       for (const role of stems) {
         // The separate step downloads and decodes each stem, so each group is handed over as a WAV in memory.

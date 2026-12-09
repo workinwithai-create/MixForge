@@ -38,6 +38,7 @@
 .rebuild-db{color:var(--muted);font-size:.8rem;text-align:right;font-variant-numeric:tabular-nums}
 .rebuild-mute{color:var(--muted);font-size:.8rem;white-space:nowrap}
 .rebuild-note{color:var(--muted);font-size:.85rem;margin:10px 2px 0}
+.rebuild-track-note{grid-column:1/-1;color:var(--muted);font-size:.78rem;line-height:1.35}
 .rebuild-actions{flex-wrap:wrap;align-items:center}
 @media(max-width:660px){.rebuild-row{grid-template-columns:1fr 70px}.rebuild-row input[type=range]{grid-column:1/-1;grid-row:2}.rebuild-toggles{grid-column:1/-1;grid-row:3}}
 .rebuild-toggles{display:flex;gap:14px;align-items:center;white-space:nowrap}

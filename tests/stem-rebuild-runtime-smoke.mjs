@@ -129,6 +129,11 @@ const runPage = () => new Function(readFileSync(new URL('../js/app-stem-rebuild.
 new Function(readFileSync(new URL('../js/app-stem-rebuild-core.js', import.meta.url), 'utf8'))();
 new Function(readFileSync(new URL('../js/app-stem-reliability-core.js', import.meta.url), 'utf8'))();
 new Function(readFileSync(new URL('../js/app-auto-mix-core.js', import.meta.url), 'utf8'))();
+// Everything that cleans single tracks is on the page here, as it is on the real one. A song from the library
+// arrives as mix groups (vocals, drums, bass, other), not single tracks, so none of it may ever run.
+new Function(readFileSync(new URL('../js/app-track-clean-core.js', import.meta.url), 'utf8'))();
+globalThis.fallbackStemPlan = () => { throw new Error('a library song is never cleaned track by track'); };
+globalThis.renderProcessedBuffer = async () => { throw new Error('a library song is never cleaned track by track'); };
 runPage();
 
 // 1. It opens the song and loads its three stems.
@@ -246,6 +251,9 @@ console.log('stem rebuild runtime smoke ok');
   saved.length = 0;
   await fire(byId('rebuildMasterBtn'), 'click');
   assert.equal(realSeparations, separationsBefore, 'Mix and master never runs a separation');
+  assert.ok(/\bhidden\b/.test(byId('rebuildCleanTracks').optionLabel.className), 'cleaning single tracks is not offered for a library song');
+  assert.equal(byId('rebuildCleanTracks').checked, true, 'and it stays out of the way even though its box is ticked');
+  assert.equal(state.mixBase ?? null, null, 'the mix stage starts from the loaded mix');
   assert.deepEqual(calls, ['gate:forensicStems', 'pipeline:forensic', 'plans:vocals+bass+other', 'renderPlans', 'reveal:stemPanel', 'mix', 'prepareMaster', 'master', 'marked', 'verify', 'reveal:previewBox', 'reveal:verifyPanel']);
   assert.deepEqual(state.audit.stemsToInspect, ['vocals', 'bass', 'other'], 'the stem stage covers the saved stems');
   assert.equal(state.separationInfo.engine, 'song library');
@@ -272,6 +280,7 @@ console.log('stem rebuild runtime smoke ok');
   assert.deepEqual(receipt.song, { id: song.id, title: 'Coal' });
   assert.deepEqual(receipt.stems.map((x) => `${x.name}:${x.levelDb}:${x.muted}`), ['vocals:-6:false', 'bass:0:false', 'other:0:false']);
   assert.equal(receipt.stemCheck, null, 'no stem check ran on these few-sample stems, and the receipt says so');
+  assert.equal(receipt.trackCleanup, null, 'a library song is not cleaned track by track');
   assert.deepEqual(receipt.corrections.map((c) => `${c.target}:${c.verdict.status}`), ['vocals:accepted', 'other:rejected']);
   assert.equal(receipt.master.targetLufs, -12);
   assert.equal(receipt.master.measured.lufs, -14);

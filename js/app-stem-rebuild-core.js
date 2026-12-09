@@ -103,7 +103,7 @@
   // One receipt for a whole "Mix and master" run: which stems at which levels, what the stem check found,
   // every correction the mix stage proposed with its verdict, what the master measured, and whether it was
   // saved to the song. Numbers and names only; no audio.
-  function buildRunReceipt({ song, parts, trimDb = 0, stemCheck = null, corrections = [], targetLufs = null, masterPlan = null, finalMetrics = null, truePeakDb = null, gate = null, saved = null, levels = null, sourceNote = undefined, generatedAt = new Date().toISOString() } = {}) {
+  function buildRunReceipt({ song, parts, trimDb = 0, stemCheck = null, corrections = [], targetLufs = null, masterPlan = null, finalMetrics = null, truePeakDb = null, gate = null, saved = null, levels = null, tracks = null, sourceNote = undefined, generatedAt = new Date().toISOString() } = {}) {
     const ceiling = masterPlan ? (masterPlan.truePeakCeilingDb ?? masterPlan.ceilingDb ?? null) : null;
     return {
       schema: 'mixforge-run-receipt',
@@ -120,6 +120,16 @@
         vocalAgainstBandLu: levels && levels.vocalAgainstBandLu ? { before: num(levels.vocalAgainstBandLu.beforeLu, 1), after: num(levels.vocalAgainstBandLu.afterLu, 1) } : null,
       },
       stemCheck,
+      // What was done to each track on its own before the groups were mixed. null when that step did not run.
+      trackCleanup: tracks ? {
+        summary: tracks.summary || '',
+        tracks: (tracks.tracks || []).map((t) => ({
+          name: t.name, group: t.group, treatedAs: t.instrument,
+          moves: (t.moves || []).map((m) => ({ what: m.what, why: m.why })),
+          leftAlone: t.held || [],
+          levelMatchDb: num(t.levelMatchDb, 1) ?? 0,
+        })),
+      } : null,
       corrections: (corrections || []).map((c) => ({ ...c })),
       master: {
         targetLufs: num(targetLufs, 1),

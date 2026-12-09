@@ -424,4 +424,42 @@ const sameSamples = (a, b) => a.channels.every((d, c) => d.every((x, i) => Math.
   }
 }
 
+// ------------- 9. stems cleaned track by track: the stages start from the cleaned mix
+
+{
+  // The cleaned starting mix is marked with a tone no stem contains, so it can be found in whatever comes out.
+  const marker = Float32Array.from({ length: LENGTH }, (_, i) => 0.02 * Math.sin(2 * Math.PI * 9000 * i / RATE));
+  const markerShare = (buffer, reference) => {
+    let dot = 0, power = 0;
+    for (let i = 0; i < LENGTH; i++) { dot += (buffer.channels[0][i] - reference.channels[0][i]) * marker[i]; power += marker[i] * marker[i]; }
+    return dot / power;
+  };
+  const stems = () => ({ vocals: stereo(vocalMono), other: stereo(otherMono), bass: stereo(bassMono), drums: stereo(drumMono) });
+  const plainSum = add(vocalMono, otherMono, bassMono, drumMono);
+
+  // Without a cleaned mix, the stages start from the loaded mix: no marker in the result.
+  const plain = makeContext({ stems: stems(), original: stereo(plainSum) });
+  await plain.context.buildStemPlans();
+  const plainOut = await plain.context.rebuildCorrectedMix();
+  assert.ok(Math.abs(markerShare(plainOut, plain.context.state.original)) < 0.2, 'no cleaned mix: the stages start from the loaded mix');
+
+  // With one, every stage builds on it, and replaying the stages starts from it too.
+  const original = stereo(plainSum);
+  const cleanedStart = stereo(add(plainSum, marker));
+  const cleanedCopy = cleanedStart.channels.map((d) => Float32Array.from(d));
+  const { context } = makeContext({ stems: stems(), original });
+  context.mfMixStart = () => cleanedStart;
+  const seq = context.mixForgeSequential;
+  await context.buildStemPlans();
+  const out = await context.rebuildCorrectedMix();
+  const share = markerShare(out, original);
+  assert.ok(share > 0.8 && share < 1.2, `the result is built on the cleaned mix (marker share ${share.toFixed(2)})`);
+  assert.ok(seq.stages.some((stage) => stage.applied), 'and the stages still did their work on it');
+  assert.ok(cleanedCopy.every((d, c) => d.every((x, i) => x === cleanedStart.channels[c][i])), 'the cleaned mix itself is never written to');
+  seq.snapshots = {};
+  seq.audition.cache = {};
+  assert.ok(sameSamples(await seq.renderStage(seq.stages.length), out), 'replaying the stages starts from the cleaned mix too');
+  assert.equal(await seq.renderStage(0), original, 'stage 0 is still the stems as delivered');
+}
+
 console.log('sequential-mixing-smoke: ok');
