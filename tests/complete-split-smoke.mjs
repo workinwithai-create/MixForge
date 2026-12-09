@@ -3,23 +3,30 @@ import { readFileSync } from 'node:fs';
 
 // One split gives the whole song: whichever stems the scan points at, the separation asks for all four,
 // so the stems saved on a song can always put it back together. Runs the page's real click handler.
+// The split is one callable step (splitSongIntoStems) that the button and the one-click run both use.
 const source = readFileSync(new URL('../js/app-audit.js', import.meta.url), 'utf8');
-const start = source.indexOf("$('separateBtn').addEventListener('click'");
-assert.ok(start > 0, 'the separation handler exists');
-const end = source.indexOf('\n});', start) + 4;
-const handlerCode = source.slice(start, end);
+const start = source.indexOf('async function splitSongIntoStems(');
+assert.ok(start > 0, 'the split step exists');
+const click = source.indexOf("$('separateBtn').addEventListener('click'", start);
+assert.ok(click > start, 'the separation handler exists and follows the step it calls');
+const end = source.indexOf('\n});', click) + 4;
+const handlerCode = `${source.slice(start, end)}\nreturn splitSongIntoStems;`;
 
-async function run(audit) {
+async function run(audit, { missing = null, swapFile = false, before = {} } = {}) {
   const asked = [];
   const statuses = [];
   let handler = null;
   const button = { disabled: false, addEventListener: (_type, fn) => { handler = fn; } };
   const panel = { scrollIntoView() {} };
-  const state = { audit, stemBuffers: {} };
+  const state = { audit, stemBuffers: { ...before }, file: { name: 'song.wav' } };
   const deps = {
     $: (id) => (id === 'separateBtn' ? button : panel),
     state,
-    separateRequiredStems: async (stems) => { asked.push([...stems]); return Object.fromEntries(stems.map((s) => [s, `https://stems.example/${s}.wav`])); },
+    separateRequiredStems: async (stems) => {
+      asked.push([...stems]);
+      if (swapFile) state.file = { name: 'another.wav' };
+      return Object.fromEntries(stems.filter((s) => s !== missing).map((s) => [s, `https://stems.example/${s}.wav`]));
+    },
     setStatus: (_id, message, kind) => statuses.push(`${kind}:${message}`),
     ensureAudioContext: async () => ({}),
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }),
@@ -29,9 +36,9 @@ async function run(audit) {
     reveal: () => {},
     console: { error() {} },
   };
-  new Function(...Object.keys(deps), handlerCode)(...Object.values(deps));
+  const split = new Function(...Object.keys(deps), handlerCode)(...Object.values(deps));
   await handler();
-  return { asked, state, statuses };
+  return { asked, state, statuses, split };
 }
 
 // The scan pointed at three stems (the usual vocals, bass, other): all four are split and loaded.
@@ -49,6 +56,29 @@ assert.deepEqual((await run({ stemsToInspect: ['other'] })).asked, [['vocals', '
 assert.deepEqual((await run({ stemsToInspect: ['vocals', 'drums', 'bass', 'other'], stemSuspects: ['vocals'] })).state.audit.stemSuspects, ['vocals']);
 // Nothing pointed at: no split is started.
 assert.deepEqual((await run({ stemsToInspect: [] })).asked, []);
+
+// A split that comes back without one of the parts fails as a whole: what was loaded before is untouched,
+// never half replaced.
+{
+  const { state, statuses } = await run({ stemsToInspect: ['vocals'] }, { missing: 'bass', before: { vocals: 'earlier vocals' } });
+  assert.deepEqual(state.stemBuffers, { vocals: 'earlier vocals' });
+  assert.match(statuses.at(-1), /^error:Stem separation failed: The separation job did not return a bass stem\./);
+}
+// A split takes minutes. If another file is loaded meanwhile, its parts are not put on the new file.
+{
+  const { state, statuses } = await run({ stemsToInspect: ['vocals'] }, { swapFile: true });
+  assert.deepEqual(state.stemBuffers, {});
+  assert.match(statuses.at(-1), /^error:Stem separation failed: A different file was loaded while this one was being split\./);
+}
+// Called as a step (the one-click run), it reports progress to its caller and returns the parts it loaded.
+{
+  const { split, state } = await run({ stemsToInspect: [] });
+  state.audit = { stemsToInspect: ['other'] };
+  const heard = [];
+  assert.deepEqual(await split((message) => heard.push(message)), ['vocals', 'drums', 'bass', 'other']);
+  assert.deepEqual(Object.keys(state.stemBuffers), ['vocals', 'drums', 'bass', 'other']);
+  assert.ok(heard.some((line) => /Downloading and measuring drums/.test(line)));
+}
 
 // The Forensic path says so before the split, and the server-side separator is unchanged
 // (it has always computed all four and uploaded the ones asked for).

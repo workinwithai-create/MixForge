@@ -137,6 +137,21 @@ async function renderReleaseMaster() {
   return rendered;
 }
 
+// The master as one callable step: render from state.corrected with the prepared plan, measure the
+// result again after limiting, and show the verification. Throws if the render fails.
+async function renderMasterAndVerify() {
+  state.master = null;
+  state.finalMetrics = null;
+  state.masterDirty = true;
+  state.master = await renderReleaseMaster();
+  markMasterRendered(state.master);
+  state.finalMetrics = measureBuffer(state.master);
+  renderMetrics('finalMetrics', state.finalMetrics);
+  renderVerification(state.finalMetrics, state.masterPlan);
+  reveal('previewBox'); reveal('verifyPanel');
+  return state.master;
+}
+
 $('renderMasterBtn').addEventListener('click', async () => {
   const license = (globalThis.MixForgeHub && typeof MixForgeHub.requireEntitlement === 'function')
     ? MixForgeHub.requireEntitlement('quickMaster')
@@ -149,15 +164,7 @@ $('renderMasterBtn').addEventListener('click', async () => {
   $('renderMasterBtn').disabled = true;
   setStatus('masterStatus', 'Rendering tonal balance, dynamics, loudness and look-ahead limiting…', 'busy');
   try {
-    state.master = null;
-    state.finalMetrics = null;
-    state.masterDirty = true;
-    state.master = await renderReleaseMaster();
-    markMasterRendered(state.master);
-    state.finalMetrics = measureBuffer(state.master);
-    renderMetrics('finalMetrics', state.finalMetrics);
-    renderVerification(state.finalMetrics, state.masterPlan);
-    reveal('previewBox'); reveal('verifyPanel');
+    await renderMasterAndVerify();
     setStatus('masterStatus', 'Release master rendered and measured again after limiting.', 'ok');
     $('verifyPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {

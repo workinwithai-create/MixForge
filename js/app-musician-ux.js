@@ -386,12 +386,9 @@ async function mfStartQuickMaster() {
   }
 }
 
-function mfStartForensicPath() {
-  const gate = MixForgeHub.requireEntitlement('forensicStems');
-  if (!gate.ok) {
-    setStatus('auditStatus', `Forensic Fix needs Hub access (${gate.reason}).`, 'error');
-    return;
-  }
+// Put the run on the Forensic path without showing the consent step: used by the path card below and by
+// the one-click run, which states the cost of a split next to its own button instead.
+function mfArmForensicPath() {
   state.mixforgePath = 'forensic';
   mfSetPipeline('forensic');
   if ($('pathChooser')) {
@@ -408,6 +405,16 @@ function mfStartForensicPath() {
     stemsToInspect: ['vocals', 'drums', 'bass', 'other'],
     stemRoutes: normalized.routes,
   };
+  return normalized;
+}
+
+function mfStartForensicPath() {
+  const gate = MixForgeHub.requireEntitlement('forensicStems');
+  if (!gate.ok) {
+    setStatus('auditStatus', `Forensic Fix needs Hub access (${gate.reason}).`, 'error');
+    return;
+  }
+  const normalized = mfArmForensicPath();
   mfRenderStemConsent(state.audit);
   reveal('separateActions');
   $('stemListLabel').textContent = normalized.routes.length
@@ -684,6 +691,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.mfBuildReadinessReportText = mfBuildReadinessReportText;
   globalThis.mfEstimateReadiness = mfEstimateReadiness;
   globalThis.mfSetPipeline = mfSetPipeline;
+  globalThis.mfArmForensicPath = mfArmForensicPath;
   globalThis.MF_STEM_HOURLY_LIMIT = MF_STEM_HOURLY_LIMIT;
   globalThis.MF_STEM_DAILY_LIMIT = MF_STEM_DAILY_LIMIT;
 }

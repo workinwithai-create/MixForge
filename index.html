@@ -56,7 +56,7 @@
     </aside>
     <aside class="mobile-onboard" id="mobileOnboard" hidden aria-live="polite"></aside>
     <section class="panel" id="loadPanel">
-      <div class="panel-title"><span>1</span><div><h2>Load your mix, or your stems</h2><p>One finished mix: WAV is best. The scan proves what it can from stereo, and splits the song into its four parts only if it needs stem work. Or bring the stems from your DAW and MixForge mixes them before it masters.</p></div></div>
+      <div class="panel-title"><span>1</span><div><h2>Load your mix, or your stems</h2><p>One finished mix: WAV is best. Press “Mix and master it for me” and MixForge scans it, splits it into its four parts only if it needs stem work, mixes it and masters it. Or bring the stems from your DAW and MixForge mixes them before it masters.</p></div></div>
       <button class="dropzone" id="dropzone" type="button"><strong>Choose a mix or drop it here</strong><small id="fileMeta">No file loaded</small></button>
       <input id="fileInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.aif,.aiff,.caf,.flac,.ogg" hidden>
       <div class="stems-door" id="stemsDoor">
@@ -70,7 +70,9 @@
         <label>Release loudness target<select id="targetLufs"><option value="-14">Dynamic / acoustic · −14 LUFS</option><option value="-12" selected>Balanced release · −12 LUFS</option><option value="-10">Modern loud · −10 LUFS</option><option value="-9">Dense / aggressive · −9 LUFS</option></select></label>
         <label>Export depth<select id="bitDepth"><option value="24" selected>24-bit WAV</option><option value="16">16-bit WAV</option></select></label>
       </div>
-      <div class="actions"><button class="primary" id="auditBtn" disabled>Scan mix · choose Quick Master or Forensic</button></div>
+      <div class="actions one-click-actions"><button class="primary" id="autoRunBtn" type="button" disabled>Mix and master it for me</button><button class="secondary" id="auditBtn" disabled>Scan only · choose each step myself</button></div>
+      <label class="one-click-option" for="autoRunSplit"><input type="checkbox" id="autoRunSplit" checked><span id="autoRunSplitNote">Split the song into its four parts if the scan says it needs it. A split takes a few minutes and counts as four stems (limit: 12 an hour, 30 a day). Untick to always master the mix as it is.</span></label>
+      <div class="status" id="autoRunStatus" aria-live="polite"></div>
       <div class="status" id="auditStatus" aria-live="polite"></div>
     </section>
     <section class="panel hidden" id="auditPanel">
@@ -132,6 +134,7 @@
   <script src="/js/app-mobile-onboard.js?v=2.9.0" defer></script>
   <script src="/js/app-musician-ux.js?v=2.9.0" defer></script>
   <script src="/js/app-hub-entitlement.js?v=2.9.0" defer></script>
+  <script src="/js/app-one-click.js?v=2.9.0" defer></script>
   <script src="/js/app-paid-backend-token.js?v=2.9.0" defer></script>
   <script src="/js/app-song-library.js?v=2.9.0" defer></script>
   <script src="/js/app-library-save.js?v=2.9.0" defer></script>

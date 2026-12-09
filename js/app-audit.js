@@ -55,8 +55,10 @@ function validateAudit(value, fallback) {
   };
 }
 
-$('auditBtn').addEventListener('click', async () => {
-  if (!state.original) return;
+// The scan as one callable step: measure, run the listening pass if it is available, show the result.
+// Returns the audit, or null if the scan failed (the reason is already on screen).
+async function runMixScan({ scroll = true } = {}) {
+  if (!state.original) return null;
   $('auditBtn').disabled = true;
   setStatus('auditStatus', 'Measuring loudness, spectrum, dynamics, stereo field, clipping and translation risks…', 'busy');
   await sleep(30);
@@ -97,14 +99,19 @@ $('auditBtn').addEventListener('click', async () => {
     state.audit = audit;
     renderAudit(audit, metrics);
     reveal('auditPanel');
-    $('auditPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (scroll) $('auditPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // renderAudit is wrapped by later scripts and may refine the audit; hand back what is on screen.
+    return state.audit || audit;
   } catch (error) {
     console.error(error);
     setStatus('auditStatus', `Audit failed: ${error.message}`, 'error');
+    return null;
   } finally {
     $('auditBtn').disabled = false;
   }
-});
+}
+
+$('auditBtn').addEventListener('click', () => { void runMixScan(); });
 
 function renderMetrics(containerId, metrics) {
   const items = [
@@ -197,31 +204,44 @@ async function separateRequiredStems(stems, onProgress) {
   throw new Error('Stem separation timed out. Try again with a shorter or lossless source file.');
 }
 
+// The split as one callable step: one job, all four parts, each downloaded and decoded into
+// state.stemBuffers. Throws if the job fails or any part is missing.
+async function splitSongIntoStems(onProgress = () => {}) {
+  const file = state.file;
+  const asked = state.audit?.stemsToInspect || [];
+  // A song is split once, into all four parts. The splitter computes all four on every job anyway;
+  // keeping only the ones the scan pointed at left saved songs that could not be put back together.
+  if (state.audit && !state.audit.stemSuspects) state.audit.stemSuspects = [...asked];
+  const stems = ['vocals', 'drums', 'bass', 'other'];
+  if (state.audit) state.audit.stemsToInspect = stems;
+  const outputs = await separateRequiredStems(stems, onProgress);
+  // Separation can take several minutes. By the time it finishes, Safari's
+  // original tap permission has expired. Decoding does not need playback,
+  // so keep the AudioContext suspended and resume only from the Play button.
+  const ctx = await ensureAudioContext(false);
+  const decoded = {};
+  for (const stem of stems) {
+    const url = outputs?.[stem];
+    if (!url) throw new Error(`The separation job did not return a ${stem} stem.`);
+    onProgress(`Downloading and measuring ${stem}…`);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Could not download ${stem} (${response.status}).`);
+    decoded[stem] = await decodeAudioDataSafe(ctx, await response.arrayBuffer());
+  }
+  // A split takes minutes. If another file was loaded meanwhile, these parts belong to the old one.
+  if (state.file !== file) throw new Error('A different file was loaded while this one was being split.');
+  // Only a complete set replaces what was there, so a failed split never leaves half a song behind.
+  for (const stem of stems) state.stemBuffers[stem] = decoded[stem];
+  return stems;
+}
+
 $('separateBtn').addEventListener('click', async () => {
   const asked = state.audit?.stemsToInspect || [];
   if (!asked.length) return;
-  // A song is split once, into all four parts. The splitter computes all four on every job anyway;
-  // keeping only the ones the scan pointed at left saved songs that could not be put back together.
-  if (!state.audit.stemSuspects) state.audit.stemSuspects = [...asked];
-  const stems = ['vocals', 'drums', 'bass', 'other'];
-  state.audit.stemsToInspect = stems;
   $('separateBtn').disabled = true;
   setStatus('separationStatus', 'Preparing stem separation…', 'busy');
   try {
-    const outputs = await separateRequiredStems(stems, (message) => setStatus('separationStatus', message, 'busy'));
-    // Separation can take several minutes. By the time it finishes, Safari's
-    // original tap permission has expired. Decoding does not need playback,
-    // so keep the AudioContext suspended and resume only from the Play button.
-    const ctx = await ensureAudioContext(false);
-    for (const stem of stems) {
-      const url = outputs?.[stem];
-      if (!url) throw new Error(`The separation job did not return a ${stem} stem.`);
-      setStatus('separationStatus', `Downloading and measuring ${stem}…`, 'busy');
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Could not download ${stem} (${response.status}).`);
-      const buffer = await decodeAudioDataSafe(ctx, await response.arrayBuffer());
-      state.stemBuffers[stem] = buffer;
-    }
+    await splitSongIntoStems((message) => setStatus('separationStatus', message, 'busy'));
     await buildStemPlans();
     renderStemPlans();
     reveal('stemPanel');

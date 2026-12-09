@@ -49,3 +49,8 @@
 .export-actions{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));z-index:4;background:rgba(13,15,18,.92);padding:8px 0}
 #exportSaveBtn{min-height:44px}
 @media(max-width:660px){.export-actions{flex-direction:column}.export-actions .primary{width:100%}}
+.one-click-actions{align-items:center}
+.one-click-option{display:flex;gap:10px;align-items:flex-start;margin-top:10px;color:var(--muted);font-size:.82rem;line-height:1.45;cursor:pointer}
+.one-click-option input{flex:0 0 auto;margin-top:3px;width:16px;height:16px;accent-color:var(--copper)}
+.one-click-option input:disabled+span{opacity:.6}
+#autoRunStatus:empty{display:none}
