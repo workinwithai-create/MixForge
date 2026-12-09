@@ -166,8 +166,8 @@
     return new Blob(chunks, { type });
   }
 
-  const downloadStem = (asset, label, index, total) => downloadAsset(asset, `${label} stem`,
-    (percent) => say(`Downloading the ${label} stem (${index} of ${total})… ${percent}%`));
+  const downloadStem = (asset, label, index, total, report = say) => downloadAsset(asset, `${label} stem`,
+    (percent) => report(`Downloading the ${label} stem (${index} of ${total})… ${percent}%`));
 
   async function resampleTo(buffer, rate) {
     if (buffer.sampleRate === rate) return buffer;
@@ -715,7 +715,14 @@
 
       const target = Number($('targetLufs')?.value || -12);
       const keyParts = parts.map((p) => ({ assetId: p.asset?.id || p.key, gainDb: p.gainDb, muted: p.muted }));
-      const source = core.rebuildSourceKey(keyParts, { kind: 'master', extra: String(target) });
+      // The library keeps one copy of a master it already holds and tells masters apart by this key, so the key
+      // follows the rendered audio itself: the same master again is saved once, and a master that came out
+      // different (the vocal ridden or not, other corrections) is never taken for an earlier one.
+      const master = rendered; // this run's master: what is fingerprinted here is what is saved below
+      const sound = song
+        ? core.audioFingerprint(Array.from({ length: master.numberOfChannels }, (_, c) => master.getChannelData(c)), master.sampleRate)
+        : '';
+      const source = core.rebuildSourceKey(keyParts, { kind: 'master', extra: `${target}/${sound}` });
       // A master goes onto the song only if it passes the same hard checks as Download release WAV
       // (no clipping, peak under the ceiling). If the check itself is missing, nothing is saved.
       const gateResult = typeof evaluateExportGate === 'function'
@@ -758,9 +765,8 @@
 
       // Save the master to the same song (16-bit keeps the upload small; Download release WAV still gives 24-bit).
       say(`Saving the master to “${title()}”…`);
-      // The receipt and the master are taken now: saving takes a while, and they are this run's.
+      // The receipt is taken now: saving takes a while, and it is this run's.
       const savedReceipt = receiptFor({ toSong: true, kind: 'master', source });
-      const master = state.master;
       const blob = await encodeWav(master, 16, (p) => say(`Preparing the master WAV… ${p}%`));
       await library.saveFile(song.id, {
         kind: 'master', blob: new File([blob], 'mixforge-master.wav', { type: 'audio/wav' }),
@@ -859,10 +865,23 @@
     say(message, 'ok');
   }
 
+  // The desk waits for one set of stems at a time. Choosing another set (or opening a song) while one is still
+  // being read starts a new read, and the older one then finishes into nothing: it puts no stems on the desk
+  // and reports nothing, whichever of the two happens to finish last.
+  let reading = 0;
+  function startReading() {
+    const mine = ++reading;
+    const current = () => mine === reading;
+    return { current, tell: (message, kind) => { if (current()) say(message, kind); } };
+  }
+
   async function open() {
+    const { current, tell } = startReading();
     attachPanel();
     try {
-      song = await fetchSong(songId);
+      const fetched = await fetchSong(songId);
+      if (!current()) return;
+      song = fetched;
       local = null;
       heading.textContent = `Put “${song.title || 'Untitled song'}” back together`;
       const picked = core.pickStems(song.assets);
@@ -873,19 +892,23 @@
       const ctx = await ensureAudioContext(false);
       const loaded = [];
       for (const [i, { name, asset }] of picked.entries()) {
-        const blob = await downloadStem(asset, name, i + 1, picked.length);
+        const blob = await downloadStem(asset, name, i + 1, picked.length, tell);
+        if (!current()) return;
         say(`Decoding the ${name} stem (${i + 1} of ${picked.length})…`);
         const buffer = await decodeAudioDataSafe(ctx, await blob.arrayBuffer());
+        if (!current()) return;
         // A stem saved under another name (guitar, piano) goes with "other", which is where the mix stage puts it.
         const role = ROLES.includes(name) ? name : 'other';
         loaded.push({ key: asset.id, name, label: STEM_NAMES[name] || name, role, asset, blob, buffer, gainDb: 0, muted: false, solo: false, gainNode: null });
       }
       const rate = loaded[0].buffer.sampleRate;
       for (const part of loaded) part.buffer = await resampleTo(part.buffer, rate);
+      if (!current()) return;
       parts = loaded;
       const minutes = Math.max(...parts.map((p) => p.buffer.duration)) / 60;
       deskReady(`${parts.length} stem${parts.length === 1 ? '' : 's'} ready (${minutes.toFixed(1)} min). Set the levels, press Play together, then Mix and master. No splitting needed.`);
     } catch (error) {
+      if (!current()) return; // other stems were chosen meanwhile: this is no longer what the desk is opening
       console.error('[MixForge] rebuild open failed', error);
       if (error.status === 401 || error.status === 402) {
         say(error.message, 'error');
@@ -905,6 +928,7 @@
   // Your own stems from your DAW: read here, never uploaded. Each file is given a mix group from its name.
   async function openLocal(fileList) {
     const files = [...(fileList || [])].filter((f) => f && f.size > 0);
+    const { current } = startReading();
     attachPanel();
     resetDesk();
     song = null;
@@ -925,6 +949,7 @@
       const loaded = [];
       let bytes = 0;
       for (const [i, file] of files.entries()) {
+        if (!current()) return;
         say(`Reading “${file.name}” (${i + 1} of ${files.length})…`);
         let buffer;
         try {
@@ -941,11 +966,13 @@
       }
       const rate = loaded[0].buffer.sampleRate;
       for (const part of loaded) part.buffer = await resampleTo(part.buffer, rate);
+      if (!current()) return;
       // Keep the groups together in the list: vocals, drums, bass, then everything else.
       parts = loaded.sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
       const minutes = Math.max(...parts.map((p) => p.buffer.duration)) / 60;
       deskReady(`${parts.length} stems ready (${minutes.toFixed(1)} min). Check each one’s group, press Play together, then Mix and master.`);
     } catch (error) {
+      if (!current()) return; // another set was chosen meanwhile: these files are no longer the ones being opened
       console.error('[MixForge] local stems failed', error);
       parts = [];
       say(`Could not open these stems: ${error.message}`, 'error');

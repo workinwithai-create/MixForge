@@ -292,6 +292,38 @@ console.log('stem rebuild runtime smoke ok');
   assert.deepEqual(receipt.saved, { toSong: true, kind: 'master', source: saved[0].source, reason: null });
   assert.ok(objectUrls.at(-1).size < 4000);
 
+  // The library keeps one copy of a master it already holds, and tells them apart by the key sent with each.
+  // So the key has to follow what the master sounds like. Same faders, same loudness, but the vocal left
+  // unridden: a different master, and it must not be taken for the one saved a moment ago.
+  const ridden = saved[0].source;
+  globalThis.renderReleaseMaster = async () => stemBuffer(state.mixOptions?.rides ? 0.5 : 0.45);
+  byId('rebuildRides').checked = false;
+  saved.length = 0;
+  await fire(byId('rebuildMasterBtn'), 'click');
+  assert.equal(saved.length, 1);
+  assert.match(saved[0].source, /^mixforge:master\/[0-9a-f]{16}$/);
+  assert.notEqual(saved[0].source, ridden, 'a master that sounds different is saved as a different master');
+  const unridden = saved[0].source;
+  // Made again exactly the same way it is the same master, so the song holds it once.
+  saved.length = 0;
+  await fire(byId('rebuildMasterBtn'), 'click');
+  assert.equal(saved[0].source, unridden, 'the same master again keys the same');
+  // Anything else that changes the sound counts too, whatever the desk shows (here: the mix stage decided otherwise).
+  globalThis.renderReleaseMaster = async () => { const b = stemBuffer(0.45); b.getChannelData(1)[5] = 0.44; return b; };
+  saved.length = 0;
+  await fire(byId('rebuildMasterBtn'), 'click');
+  assert.notEqual(saved[0].source, unridden, 'one sample different is a different master');
+  // And back to the first setting gives the first master's key again.
+  globalThis.renderReleaseMaster = async () => stemBuffer(state.mixOptions?.rides ? 0.5 : 0.45);
+  byId('rebuildRides').checked = true;
+  saved.length = 0;
+  await fire(byId('rebuildMasterBtn'), 'click');
+  assert.equal(saved[0].source, ridden);
+  // The receipt names the same key the library was given.
+  await fire(byId('rebuildReceiptBtn'), 'click');
+  assert.equal(JSON.parse(await objectUrls.at(-1).text()).saved.source, ridden);
+  globalThis.renderReleaseMaster = async () => { calls.push('master'); return stemBuffer(0.5); };
+
   // A master that fails the hard checks (clipping, or peak over the ceiling) is not saved to the song.
   gateResult = { allow: false, reason: 'safety', verified: false, clipFail: true, tpFail: false, monoWarn: false, message: 'Export blocked: clipping. Check the override if you still want this file.' };
   saved.length = 0;
@@ -420,6 +452,136 @@ console.log('stem rebuild mix-and-master smoke ok');
   assert.equal('audio' in receipt.stemCheck, false);
   assert.equal(receipt.stems.find((x) => x.name === 'drums').levelDb, -12);
   assert.ok(objectUrls.at(-1).size < 6000, 'the receipt holds no audio');
+}
+
+// 8. A song from the library is still being read when the member chooses their own stems instead. The desk
+//    belongs to the stems chosen last: wherever the song's read had got to, it finishes into nothing.
+{
+  const RATE = 1000;
+  const tone = (level, rate = RATE) => { const b = new FakeBuffer(2, 2 * rate, rate); b.data.forEach((ch) => ch.fill(level)); return b; };
+  const song3 = {
+    id: '0b2368f2-3333-4222-8333-444455556666', title: 'Slow one',
+    assets: [
+      { id: 'cccccccc-0000-4000-8000-000000000001', kind: 'stem', stem: 'vocals', playable: true, createdAt: '2026-11-02T00:00:00Z' },
+      { id: 'cccccccc-0000-4000-8000-000000000002', kind: 'stem', stem: 'drums', playable: true, createdAt: '2026-11-02T00:00:00Z' },
+    ],
+  };
+  const gate = () => { let open; const wait = new Promise((resolve) => { open = resolve; }); return { wait, open }; };
+  const asBytes = (url) => new TextEncoder().encode(String(url).split('/').pop()).buffer;
+  const plainResponse = (url) => ({ ok: true, status: 200, headers: { get: () => null }, body: null, arrayBuffer: async () => asBytes(url) });
+  const heading = () => byId('rebuildPanel').children[0].children[1].children[0].textContent;
+  const status = () => byId('rebuildStatusLine').textContent;
+  const rowNames = () => byId('rebuildRows').children.map((r) => r.children[0].textContent);
+  const own = () => ['My Lead Vox.wav', 'My Bass.wav'].map((name) => new File([name], name, { type: 'audio/wav' }));
+  let seen = {};
+  globalThis.location = { search: `?song=${song3.id}&rebuild=stems` };
+
+  // Opens the song, waits until its read has got as far as the case needs, has the member choose their own
+  // stems, then lets the song's read carry on.
+  async function ownStemsOver(what, { getSong, fetch, decode, reached, letGo, after }) {
+    seen = { asked: 0, downloads: 0, decodes: 0, renders: 0 };
+    globalThis.MixForgeSongLibrary.getSong = getSong || (async () => { seen.asked++; return song3; });
+    globalThis.fetch = async (url) => { seen.downloads++; return fetch ? fetch(url) : plainResponse(url); };
+    globalThis.decodeAudioDataSafe = async (_ctx, bytes) => {
+      const name = new TextDecoder().decode(bytes);
+      if (name.startsWith('My ')) return tone(0.2);
+      seen.decodes++;
+      return decode ? decode(name) : tone(0.1);
+    };
+    all.length = 0;
+    runPage();
+    for (let i = 0; i < 60 && !reached(); i++) await settle();
+    assert.ok(reached(), `${what}: the song's read got that far`);
+    await globalThis.MixForgeStemDesk.openLocal(own());
+    assert.equal(heading(), 'Mix your stems', what);
+    assert.match(status(), /^2 stems ready/, what);
+    assert.deepEqual(rowNames(), ['My Lead Vox', 'My Bass'], what);
+    const reported = [];
+    const realError = console.error;
+    console.error = (...args) => reported.push(args.join(' '));
+    letGo();
+    for (let i = 0; i < 80; i++) await settle();
+    console.error = realError;
+    assert.equal(heading(), 'Mix your stems', `${what}: the song does not take the heading back`);
+    assert.deepEqual(rowNames(), ['My Lead Vox', 'My Bass'], `${what}: the song does not take the desk back`);
+    assert.match(status(), /^2 stems ready/, `${what}: nothing is said over the stems on the desk`);
+    assert.match(byId('rebuildStatusLine').className, /\bok\b/, what);
+    assert.ok(hidden('rebuildSaveBtn'), `${what}: stems from disk are not saved to a library song`);
+    assert.deepEqual(reported, [], `${what}: nothing is reported for the song that was replaced`);
+    after?.();
+  }
+
+  // ...while the library is still answering which song it is.
+  let hold = gate();
+  await ownStemsOver('song not fetched yet', {
+    getSong: async () => { seen.asked++; await hold.wait; return song3; },
+    reached: () => seen.asked === 1,
+    letGo: () => hold.open(),
+    after: () => assert.equal(seen.downloads, 0, 'none of its stems is downloaded'),
+  });
+
+  // ...while its first stem is on the way down a slow link.
+  hold = gate();
+  await ownStemsOver('stem downloading', {
+    fetch: async (url) => { await hold.wait; return plainResponse(url); },
+    reached: () => seen.downloads === 1,
+    letGo: () => hold.open(),
+    after: () => { assert.equal(seen.decodes, 0, 'the stem that arrived is not decoded'); assert.equal(seen.downloads, 1); },
+  });
+
+  // ...while that download is reporting its progress.
+  hold = gate();
+  await ownStemsOver('stem download progress', {
+    fetch: async () => {
+      let reads = 0;
+      const read = async () => {
+        reads++;
+        if (reads === 1) return { done: false, value: new Uint8Array(4) };
+        await hold.wait;
+        return reads === 2 ? { done: false, value: new Uint8Array(4) } : { done: true };
+      };
+      return { ok: true, status: 200, headers: { get: (h) => (h === 'content-length' ? '8' : null) }, body: { getReader: () => ({ read }) } };
+    },
+    reached: () => /Downloading the vocals stem \(1 of 2\)… 50%/.test(status()),
+    letGo: () => hold.open(),
+  });
+
+  // ...while its first stem is being decoded.
+  hold = gate();
+  await ownStemsOver('stem decoding', {
+    decode: async () => { await hold.wait; return tone(0.1); },
+    reached: () => seen.decodes === 1,
+    letGo: () => hold.open(),
+    after: () => assert.equal(seen.downloads, 1, 'its next stem is not downloaded'),
+  });
+
+  // ...while its stems are being brought to one sample rate.
+  hold = gate();
+  globalThis.OfflineCtx = class {
+    constructor(channels, length, rate) { this.shape = [channels, length, rate]; this.destination = {}; }
+    createBufferSource() { return { buffer: null, connect() {}, start() {} }; }
+    async startRendering() { seen.renders++; await hold.wait; return new FakeBuffer(...this.shape); }
+  };
+  await ownStemsOver('stems being resampled', {
+    decode: async (name) => tone(0.1, name.endsWith('2') ? 2 * RATE : RATE),
+    reached: () => seen.renders === 1,
+    letGo: () => hold.open(),
+  });
+  globalThis.OfflineCtx = null;
+
+  // ...and when the song's read fails afterwards, that failure is about a song nobody is opening any more.
+  hold = gate();
+  await ownStemsOver('stem download fails', {
+    fetch: async () => { await hold.wait; return { ok: false, status: 500, headers: { get: () => null }, body: null }; },
+    reached: () => seen.downloads === 1,
+    letGo: () => hold.open(),
+  });
+
+  // What gets mixed is what is on the desk, and it is nobody's library song.
+  await fire(byId('rebuildUseBtn'), 'click');
+  assert.match(state.file.name, /mixed from stems\.wav$/);
+  assert.equal(state.libraryRebuild.songId, null);
+  console.log('stem rebuild superseded-open smoke ok');
 }
 console.warn = realWarn;
 console.log('stem rebuild stem-check smoke ok');
