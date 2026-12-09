@@ -8,7 +8,7 @@ MixForge 2.6.1 mobile onboarding is a first-run coach plus iOS Files guidance. I
 2. First visit shows the sheet: load a mix → scan → Quick Master or Forensic Fix → download WAV.
 3. Tap **Choose a mix**. The Files picker accepts WAV, AIFF, M4A, MP3, CAF.
 4. If the song is only in iCloud, Files → Download Now, then pick it again. The app must not spin forever.
-5. After a successful decode, **Scan mix** is enabled.
+5. After a successful decode, **Mix and master it for me** and **Scan only · choose each step myself** are enabled.
 6. After a master renders, **Download release WAV** encodes, then **Save release WAV to Files** is a second tap (iPhone drops blob downloads started after `await`). The save control is sticky above the home indicator. If the browser can share files, the share sheet writes to Files.
 7. Add to Home Screen uses `site.webmanifest` + the apple touch icon (Share → Add to Home Screen).
 8. The license bar must leave **Checking MixForge license…** within a few seconds. Anonymous phones show Sign in, not a hung check.

@@ -346,6 +346,7 @@ async function mfStartQuickMaster() {
     setStatus('auditStatus', `Quick Master needs Hub access (${gate.reason}).`, 'error');
     return;
   }
+  const sameFile = mfFileGuard('this one was being mastered');
   state.mixforgePath = 'quick';
   mfSetPipeline('quick');
   mfUpdateMasterCopy();
@@ -365,7 +366,10 @@ async function mfStartQuickMaster() {
   try {
     $('renderMasterBtn').disabled = true;
     setStatus('masterStatus', 'Quick Master rendering tonal balance, loudness, and true-peak-safe limiting…', 'busy');
-    state.master = await renderReleaseMaster();
+    const rendered = await renderReleaseMaster();
+    // A master of the file that was loaded before never goes on the one loaded now.
+    sameFile();
+    state.master = rendered;
     markMasterRendered(state.master);
     state.finalMetrics = measureBuffer(state.master);
     renderMetrics('finalMetrics', state.finalMetrics);
@@ -378,6 +382,7 @@ async function mfStartQuickMaster() {
     setStatus('auditStatus', 'Quick Master complete. Press B to flip A/B while listening.', 'ok');
     $('previewBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (error) {
+    if (error?.staleFile) return;
     console.error(error);
     setStatus('masterStatus', `Quick Master failed: ${error.message}`, 'error');
     setStatus('auditStatus', `Quick Master failed: ${error.message}`, 'error');
@@ -386,12 +391,9 @@ async function mfStartQuickMaster() {
   }
 }
 
-function mfStartForensicPath() {
-  const gate = MixForgeHub.requireEntitlement('forensicStems');
-  if (!gate.ok) {
-    setStatus('auditStatus', `Forensic Fix needs Hub access (${gate.reason}).`, 'error');
-    return;
-  }
+// Put the run on the Forensic path without showing the consent step: used by the path card below and by
+// the one-click run, which states the cost of a split next to its own button instead.
+function mfArmForensicPath() {
   state.mixforgePath = 'forensic';
   mfSetPipeline('forensic');
   if ($('pathChooser')) {
@@ -399,17 +401,30 @@ function mfStartForensicPath() {
     $('forensicPathBtn')?.classList.add('active');
   }
 
-  const normalized = mfNormalizeDemucsStems(state.audit?.stemsToInspect || []);
+  const normalized = mfNormalizeDemucsStems(state.audit?.stemSuspects || state.audit?.stemsToInspect || []);
   state.audit = {
     ...(state.audit || {}),
-    stemsToInspect: normalized.stems.length ? normalized.stems : ['other'],
+    // What the scan points at, and what is split: always all four parts, so the stems saved on the
+    // song can put the whole song back together later.
+    stemSuspects: normalized.stems,
+    stemsToInspect: ['vocals', 'drums', 'bass', 'other'],
     stemRoutes: normalized.routes,
   };
+  return normalized;
+}
+
+function mfStartForensicPath() {
+  const gate = MixForgeHub.requireEntitlement('forensicStems');
+  if (!gate.ok) {
+    setStatus('auditStatus', `Forensic Fix needs Hub access (${gate.reason}).`, 'error');
+    return;
+  }
+  const normalized = mfArmForensicPath();
   mfRenderStemConsent(state.audit);
   reveal('separateActions');
   $('stemListLabel').textContent = normalized.routes.length
-    ? `Honest Demucs routes: ${normalized.routes.map((route) => route.honest).join(' · ')}`
-    : 'Stereo residual investigation';
+    ? `Splits all four parts · the scan points at: ${normalized.routes.map((route) => route.honest).join(' · ')}`
+    : 'Splits all four parts: vocals, drums, bass, other';
   setStatus('auditStatus', 'Forensic path armed. Review stem cost/ETA, or skip to Quick Master.', 'ok');
   $('stemConsent')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -423,6 +438,7 @@ function mfRenderStemConsent(audit) {
   root.replaceChildren();
   root.append(mfMusicianEl('h3', '', 'Before source investigation'));
   root.append(mfMusicianEl('p', '', 'Demucs htdemucs returns vocals, bass, drums, and one residual “other” bucket. Guitars and keys are not separate confirmable stems — they land in other.'));
+  root.append(mfMusicianEl('p', '', 'The song is split once into all four parts and all four are kept, so you can save them and put the song back together later without splitting again. One split counts as four stems.'));
   const meta = mfMusicianEl('div', 'stem-consent-meta');
   meta.innerHTML = `<span>${framing.etaLabel}</span><span>${framing.costLabel}</span>`;
   root.append(meta);
@@ -680,6 +696,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.mfBuildReadinessReportText = mfBuildReadinessReportText;
   globalThis.mfEstimateReadiness = mfEstimateReadiness;
   globalThis.mfSetPipeline = mfSetPipeline;
+  globalThis.mfArmForensicPath = mfArmForensicPath;
   globalThis.MF_STEM_HOURLY_LIMIT = MF_STEM_HOURLY_LIMIT;
   globalThis.MF_STEM_DAILY_LIMIT = MF_STEM_DAILY_LIMIT;
 }

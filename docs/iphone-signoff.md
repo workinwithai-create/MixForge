@@ -10,7 +10,7 @@ Date: __________  Tester: __________
 | Open https://mixforge.workinwithai.com in Safari (not Grok/Instagram/Mail) | | |
 | First-run coach appears; Got it dismisses and stays dismissed | | |
 | Files → Download Now on an iCloud-only mix, then Choose a mix decodes | | |
-| Free stereo scan completes; Scan mix enables | | |
+| After the decode, “Mix and master it for me” and “Scan only · choose each step myself” enable; the free scan completes | | |
 | License bar leaves “Checking MixForge license…”; unsigned shows Sign in | | |
 | Sign in on this Safari session; Hub entitlement appears | | |
 | Quick Master renders Original vs Master A/B | | |

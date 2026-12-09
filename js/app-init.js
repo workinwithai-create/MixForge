@@ -53,6 +53,19 @@ const state = {
   loadToken: 0,
 };
 
+// A step that takes time (a scan, a split, a mix, a master) keeps the file it started on. Calling the guard
+// throws once another file is loaded, so the step stops before it writes anything: what it worked out
+// belongs to a song that is no longer on the page. The error is marked, so a button's own handler can tell
+// "this run is over" from "this step failed" and say nothing about the new file.
+function mfFileGuard(doing = 'this step was running') {
+  const file = state.file;
+  const guard = () => {
+    if (state.file !== file) throw Object.assign(new Error(`A different file was loaded while ${doing}.`), { staleFile: true });
+  };
+  guard.stale = () => state.file !== file;
+  return guard;
+}
+
 function setStatus(id, message = '', kind = '') {
   const el = $(id);
   el.textContent = message;
@@ -184,9 +197,14 @@ async function loadFile(file) {
     state.masterRevision += 1;
     state.exportOverride = false;
     state.audit = null;
+    // A new file starts with none of the last one's measurements, the same as the first file loaded.
+    state.mixMetrics = null;
+    state.correctedMetrics = null;
+    state.finalMetrics = null;
     state.storagePath = null;
     state.stemBuffers = {};
     state.stemPlans = {};
+    state.mixBase = null;
     resetResults();
     $('dropzone').classList.add('loaded');
     $('fileMeta').textContent = `${file.name} · ${formatDuration(decoded.duration)} · ${decoded.sampleRate / 1000} kHz · ${decoded.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
@@ -205,6 +223,9 @@ async function loadFile(file) {
 
 function resetResults() {
   ['auditPanel', 'stemPanel', 'masterPanel', 'verifyPanel'].forEach(hide);
+  // The step lines of the last file say nothing about this one: not its results, and not a step of its
+  // that was still going when this file was loaded.
+  for (const id of ['separationStatus', 'rebuildStatus', 'masterStatus']) setStatus(id, '', '');
   $('auditFindings').replaceChildren();
   $('stemGrid').replaceChildren();
   $('masterChain').replaceChildren();

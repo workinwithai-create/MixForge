@@ -177,7 +177,7 @@ renderStemPlans=function(){
 };
 
 rebuildCorrectedMix=async function(){
-  const out=cloneBuffer(state.original);
+  const out=cloneBuffer(mfMixStart());
   for(const [stem,rawStem] of Object.entries(state.stemBuffers)){
     const plan=state.stemPlans[stem]; if(!plan)continue; const processed=await renderProcessedBuffer(rawStem,plan.operations); const rawRms=bufferRms(rawStem), fixedRms=bufferRms(processed), match=fixedRms>1e-8?clamp(rawRms/fixedRms,dbToGain(-2),dbToGain(2)):1; const wet=clamp(plan.wet||.2,.08,.45); const length=Math.min(out.length,rawStem.length,processed.length);
     for(let c=0;c<out.numberOfChannels;c++){const dest=out.getChannelData(c),raw=rawStem.getChannelData(Math.min(c,rawStem.numberOfChannels-1)),fixed=processed.getChannelData(Math.min(c,processed.numberOfChannels-1));for(let i=0;i<length;i++)dest[i]+=(fixed[i]*match-raw[i])*wet;}

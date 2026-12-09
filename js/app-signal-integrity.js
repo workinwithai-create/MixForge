@@ -44,10 +44,8 @@ ensureAudioContext = async function ensureMixForgeAudioContext(resumeForPlayback
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const fresh = new AudioCtx({ latencyHint: 'interactive' });
-      state.audioCtx = typeof installStemDecodeAlignment === 'function'
-        ? installStemDecodeAlignment(fresh)
-        : fresh;
-      ctx = state.audioCtx;
+      state.audioCtx = fresh;
+      ctx = fresh;
       await mfResumeContextWithTimeout(ctx);
       mfPulseAudioContext(ctx);
       await sleep(60);

@@ -9,10 +9,13 @@
   // Remember the stems the last separation returned (signed links stay valid for about an hour).
   const previousSeparate = separateRequiredStems;
   separateRequiredStems = async function separateAndRemember(stems, onProgress) {
+    const file = state.file;
     const outputs = await previousSeparate(stems, onProgress);
+    // These stems are remembered for the file they came from, and saved only while it is the one loaded.
+    if (state.file !== file) return outputs;
     // A song handed over from another room ("?song=<id>") keeps its id: the stems join that song.
     const handed = state.librarySong?.id || null;
-    state.lastSeparation = { outputs: { ...(outputs || {}) }, stems: [...stems], at: Date.now(), songId: handed, handedOver: Boolean(handed), savedParts: [], savedSongId: null };
+    state.lastSeparation = { file, outputs: { ...(outputs || {}) }, stems: [...stems], at: Date.now(), songId: handed, handedOver: Boolean(handed), savedParts: [], savedSongId: null };
     showSaveButton();
     return outputs;
   };
@@ -49,6 +52,8 @@
     button.disabled = true;
     const say = (message, kind = 'busy') => setStatus('librarySaveStatus', message, kind);
     try {
+      // The mix saved with the stems is the loaded file, so they must be the stems of that file.
+      if (run.file !== state.file) throw new Error('These stems were split from a file that is no longer loaded. Load that file and split it again, then save.');
       if (Date.now() - run.at > 55 * 60 * 1000) throw new Error('These stems are more than an hour old. Run the separation again, then save.');
       const title = run.handedOver ? (state.librarySong?.title || 'your song') : library.titleFromFileName(state.file?.name);
       // A retry after a dropped connection keeps filling the same song instead of making a second one.

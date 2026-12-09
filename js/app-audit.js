@@ -55,13 +55,19 @@ function validateAudit(value, fallback) {
   };
 }
 
-$('auditBtn').addEventListener('click', async () => {
-  if (!state.original) return;
+// The scan as one callable step: measure, run the listening pass if it is available, show the result.
+// Returns the audit, or null if the scan failed (the reason is already on screen) or another file was
+// loaded while it ran (nothing is written about that file, and nothing is said).
+async function runMixScan({ scroll = true } = {}) {
+  if (!state.original) return null;
+  const sameFile = mfFileGuard('this one was being scanned');
+  const original = state.original;
   $('auditBtn').disabled = true;
   setStatus('auditStatus', 'Measuring loudness, spectrum, dynamics, stereo field, clipping and translation risks…', 'busy');
   await sleep(30);
   try {
-    const metrics = measureBuffer(state.original);
+    sameFile();
+    const metrics = measureBuffer(original);
     state.mixMetrics = metrics;
     const notes = $('notes').value.trim();
     const targetLufs = Number($('targetLufs').value);
@@ -71,40 +77,53 @@ $('auditBtn').addEventListener('click', async () => {
       const listeningStatus = typeof probeListeningStatus === 'function'
         ? await probeListeningStatus()
         : { listeningConfigured: null };
+      sameFile();
       if (listeningStatus.listeningConfigured === false) {
         throw Object.assign(new Error('GEMINI_API_KEY is not configured.'), { status: 400 });
       }
       setStatus('auditStatus', 'Building a compact listening excerpt from loudest/problem windows…', 'busy');
       const listeningClip = typeof buildListeningClip === 'function'
-        ? await buildListeningClip(state.original, { markers: state.timelineAnalysis?.markers })
+        ? await buildListeningClip(original, { markers: state.timelineAnalysis?.markers })
         : null;
+      sameFile();
       if (!listeningClip) throw new Error('Listening clip unavailable');
       setStatus('auditStatus', 'Gemini is listening to the mix excerpt — not a vocal performance take…', 'busy');
       const ai = await requestAI({ phase: 'mix', metrics, notes, targetLufs, listeningClip }, {
         onRetry() {
-          setStatus('auditStatus', 'Listening pass is retrying after a timeout…', 'busy');
+          if (!sameFile.stale()) setStatus('auditStatus', 'Listening pass is retrying after a timeout…', 'busy');
         },
       });
+      sameFile();
       audit = validateAudit(ai, fallback);
       const statusText = typeof auditCompleteStatusMessage === 'function'
         ? auditCompleteStatusMessage(audit)
         : 'Audit complete. Measurements kept as facts.';
       setStatus('auditStatus', statusText, 'ok');
     } catch (error) {
+      if (error?.staleFile) throw error;
+      // The listening pass can take a while to fail. The measurements are only this file's.
+      sameFile();
       console.warn('Listening pass unavailable; using measured rule engine.', error);
       setStatus('auditStatus', aiFallbackStatusMessage(error), 'warn');
     }
     state.audit = audit;
     renderAudit(audit, metrics);
     reveal('auditPanel');
-    $('auditPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (scroll) $('auditPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // renderAudit is wrapped by later scripts and may refine the audit; hand back what is on screen.
+    return state.audit || audit;
   } catch (error) {
+    if (error?.staleFile) return null;
     console.error(error);
     setStatus('auditStatus', `Audit failed: ${error.message}`, 'error');
+    return null;
   } finally {
-    $('auditBtn').disabled = false;
+    // The button belongs to whatever is loaded now: off if the file that replaced this one did not open.
+    $('auditBtn').disabled = !state.original;
   }
-});
+}
+
+$('auditBtn').addEventListener('click', () => { void runMixScan(); });
 
 function renderMetrics(containerId, metrics) {
   const items = [
@@ -178,7 +197,8 @@ async function callStemFunction(body) {
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.ok) throw new Error(data.error || `Stem service failed (${response.status})`);
+  // The status tells an answer from the service ("no") apart from a connection that dropped.
+  if (!response.ok || !data.ok) throw Object.assign(new Error(data.error || `Stem service failed (${response.status})`), { status: response.status });
   return data;
 }
 
@@ -197,34 +217,120 @@ async function separateRequiredStems(stems, onProgress) {
   throw new Error('Stem separation timed out. Try again with a shorter or lossless source file.');
 }
 
-$('separateBtn').addEventListener('click', async () => {
-  const stems = state.audit?.stemsToInspect || [];
-  if (!stems.length) return;
-  $('separateBtn').disabled = true;
-  setStatus('separationStatus', 'Preparing stem separation…', 'busy');
+// A split is paid for once. Two things are remembered for the file a split was started on, so that trying
+// again never starts, or counts, a second one when the first can still be used:
+//   state.splitResult        the links a finished split returned (they stay good for about an hour)
+//   state.pendingSeparation  a split the page stopped waiting for; the job itself carries on (app-upload.js)
+const MF_SPLIT_LINKS_MS = 55 * 60 * 1000;
+const MF_SPLIT_RESUME_MS = 40 * 60 * 1000;
+
+// What trying the split again would do for this file: 'fetch' the parts of a finished split again,
+// 'resume' the split that is still running, or start a new 'split'.
+function mfSplitRetryKind(file = state.file) {
+  const done = state.splitResult;
+  if (file && done && done.file === file && Date.now() - done.at < MF_SPLIT_LINKS_MS) return 'fetch';
+  const pending = state.pendingSeparation;
+  if (file && pending && pending.file === file && Date.now() - pending.startedAt < MF_SPLIT_RESUME_MS) return 'resume';
+  return 'split';
+}
+
+function mfSplitRetryNote(file = state.file) {
+  const kind = mfSplitRetryKind(file);
+  if (kind === 'fetch') return ' The song itself is already split: trying again only fetches the parts again, and no more stems are counted.';
+  if (kind === 'resume') return ' The split may still be running: trying again picks the same one up, and no more stems are counted.';
+  return '';
+}
+
+// The split as one callable step: one job, all four parts, each downloaded, decoded and lined up with the
+// loaded mix, then put in state.stemBuffers. Throws if the job fails, any part is missing, or another file is
+// loaded meanwhile (nothing is put on that file).
+async function splitSongIntoStems(onProgress = () => {}) {
+  // One split at a time, whichever button asked for it: two would be two jobs for one song.
+  if (state.splitInFlight) throw new Error('A split is already running. Wait for it to finish.');
+  const sameFile = mfFileGuard('this one was being split');
+  const file = state.file;
+  const original = state.original;
+  const progress = (message) => { if (!sameFile.stale()) onProgress(message); };
+  state.splitInFlight = true;
   try {
-    const outputs = await separateRequiredStems(stems, (message) => setStatus('separationStatus', message, 'busy'));
+    const asked = state.audit?.stemsToInspect || [];
+    // A song is split once, into all four parts. The splitter computes all four on every job anyway;
+    // keeping only the ones the scan pointed at left saved songs that could not be put back together.
+    if (state.audit && !state.audit.stemSuspects) state.audit.stemSuspects = [...asked];
+    const stems = ['vocals', 'drums', 'bass', 'other'];
+    if (state.audit) state.audit.stemsToInspect = stems;
+    // The parts of an earlier split are let go before new ones arrive: eight decoded parts at once is more
+    // than a phone holds. So a split that fails leaves none behind, never half a song.
+    state.stemBuffers = {};
+    let outputs;
+    const earlier = mfSplitRetryKind(file) === 'fetch' && stems.every((stem) => state.splitResult.outputs[stem]) ? state.splitResult : null;
+    if (earlier) {
+      progress('This song is already split. Fetching its parts again; nothing more is split or counted…');
+      outputs = earlier.outputs;
+      state.separationInfo = earlier.info;
+    } else {
+      state.splitResult = null;
+      outputs = await separateRequiredStems(stems, progress);
+      sameFile();
+      // Links to a finished split. Stems already on the desk are handed over from memory and never cost a split.
+      if (stems.every((stem) => /^https?:/i.test(String(outputs?.[stem] || '')))) {
+        state.splitResult = { file, outputs: { ...outputs }, at: Date.now(), info: state.separationInfo || null };
+      }
+    }
     // Separation can take several minutes. By the time it finishes, Safari's
     // original tap permission has expired. Decoding does not need playback,
     // so keep the AudioContext suspended and resume only from the Play button.
     const ctx = await ensureAudioContext(false);
-    for (const stem of stems) {
-      const url = outputs?.[stem];
-      if (!url) throw new Error(`The separation job did not return a ${stem} stem.`);
-      setStatus('separationStatus', `Downloading and measuring ${stem}…`, 'busy');
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Could not download ${stem} (${response.status}).`);
-      const buffer = await decodeAudioDataSafe(ctx, await response.arrayBuffer());
-      state.stemBuffers[stem] = buffer;
+    const decoded = {};
+    try {
+      for (const stem of stems) {
+        const url = outputs?.[stem];
+        if (!url) throw new Error(`The separation job did not return a ${stem} stem.`);
+        progress(`Downloading and measuring ${stem}…`);
+        const response = await fetch(url);
+        sameFile();
+        if (!response.ok) throw Object.assign(new Error(`Could not download ${stem} (${response.status}).`), { linksDead: response.status < 500 });
+        const bytes = await response.arrayBuffer();
+        sameFile();
+        const buffer = await decodeAudioDataSafe(ctx, bytes);
+        // The splitter may work at another sample rate: each part is brought to the rate and length of the mix
+        // it came from. Only the parts decoded here are touched; no other decode on the page is.
+        decoded[stem] = typeof resampleBufferToOriginal === 'function' ? await resampleBufferToOriginal(buffer, original) : buffer;
+        sameFile();
+      }
+    } catch (error) {
+      // Links that answer "no" are of no further use. A dropped connection says nothing about them, so they
+      // are kept and the next try fetches from them again.
+      if (error?.linksDead && state.splitResult?.file === file) state.splitResult = null;
+      throw error;
     }
+    // Only a complete set is put on the page.
+    state.stemBuffers = decoded;
+    return stems;
+  } finally {
+    state.splitInFlight = false;
+  }
+}
+
+$('separateBtn').addEventListener('click', async () => {
+  const asked = state.audit?.stemsToInspect || [];
+  if (!asked.length) return;
+  const sameFile = mfFileGuard('its parts were being measured');
+  $('separateBtn').disabled = true;
+  setStatus('separationStatus', 'Preparing stem separation…', 'busy');
+  try {
+    await splitSongIntoStems((message) => setStatus('separationStatus', message, 'busy'));
     await buildStemPlans();
+    sameFile();
     renderStemPlans();
     reveal('stemPanel');
     $('stemPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     setStatus('separationStatus', 'Required stems are isolated and measured. Review the source-level repairs below.', 'ok');
   } catch (error) {
+    // Another file was loaded: this run is over, and nothing is said about it on that file's page.
+    if (error?.staleFile) return;
     console.error(error);
-    setStatus('separationStatus', `Stem separation failed: ${error.message}`, 'error');
+    setStatus('separationStatus', `Stem separation failed: ${error.message}${mfSplitRetryNote()}`, 'error');
   } finally {
     $('separateBtn').disabled = false;
   }
