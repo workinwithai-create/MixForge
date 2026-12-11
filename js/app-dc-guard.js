@@ -15,9 +15,13 @@
 //   steady offset (the same all the way through)  -> that amount is subtracted
 //   offset that comes and goes                    -> a 5 Hz high-pass takes it out instead
 //
+// Deep bass in a short file can make one stretch of it average a hair off zero without any offset being
+// there. So an offset that is not steady has to be four times bigger (-58 dBFS) before anything is done.
+//
 // Loads after every other file that wraps renderReleaseMaster(), so the whole chain sees the clean copy.
 
 const MF_DC_FLOOR = 10 ** (-70 / 20); // offsets smaller than this are left alone
+const MF_DC_WANDERING_FLOOR = MF_DC_FLOOR * 4; // an offset that comes and goes has to be this big to count
 const MF_DC_HIGHPASS_HZ = 5;
 
 // Mean of each channel, and of each quarter of it. Arrays of Float32Array in. Pure.
@@ -39,11 +43,11 @@ function mfDcMeasure(channels) {
 
 // What to do about one channel's offset: 'none', 'subtract' (steady) or 'highpass' (it moves about). Pure.
 function mfDcDecide(measure, floor = MF_DC_FLOOR) {
-  const worst = Math.max(Math.abs(measure.mean), ...measure.quarters.map(Math.abs));
-  if (!(worst >= floor)) return 'none';
   const steady = Math.abs(measure.mean) >= floor
     && measure.quarters.every((q) => Math.sign(q) === Math.sign(measure.mean) && Math.abs(q - measure.mean) <= Math.abs(measure.mean) * 0.5);
-  return steady ? 'subtract' : 'highpass';
+  if (steady) return 'subtract';
+  const worst = Math.max(...measure.quarters.map(Math.abs));
+  return worst >= floor * (MF_DC_WANDERING_FLOOR / MF_DC_FLOOR) ? 'highpass' : 'none';
 }
 
 // Take the offset out. Returns new arrays, or null when no channel needed anything. Pure.
@@ -69,7 +73,8 @@ function mfDcRemove(channels, sampleRate, floor = MF_DC_FLOOR) {
     }
     return copy;
   });
-  const worst = Math.max(...measures.map((m) => Math.max(Math.abs(m.mean), ...m.quarters.map(Math.abs))));
+  // How big it was: the steady amount where it was steady, the worst stretch where it came and went.
+  const worst = Math.max(...measures.map((m, c) => (plan[c] === 'subtract' ? Math.abs(m.mean) : plan[c] === 'highpass' ? Math.max(...m.quarters.map(Math.abs)) : 0)));
   return { channels: out, plan, offsetDb: 20 * Math.log10(worst), steady: plan.every((p) => p !== 'highpass') };
 }
 

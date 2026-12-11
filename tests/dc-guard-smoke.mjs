@@ -18,6 +18,14 @@ const clean = [tone(), tone()];
 assert.equal(mfDcRemove(clean, sr), null, 'a mix with no offset is not touched');
 assert.equal(mfDcDecide(mfDcMeasure([tone((i) => MF_DC_FLOOR * 0.5)])[0]), 'none', 'an offset under -70 dBFS is left alone');
 
+// Deep bass in a short file: one stretch averages a hair off zero (here -67 dBFS), the whole does not.
+// That is not an offset, and nothing is done about it.
+assert.equal(mfDcDecide({ mean: 0.00018, quarters: [0.0002, 0.00044, 0.00004, 0.00004] }), 'none', 'bass wander in a short file is not an offset');
+assert.equal(mfDcDecide({ mean: 0.00004, quarters: [0.00012, -0.00022, 0.00019, 0.00005] }), 'none');
+// The offsets measured in the real masters that started this: steady, so subtracted.
+assert.equal(mfDcDecide({ mean: -0.00289, quarters: [-0.00262, -0.00284, -0.00323, -0.00286] }), 'subtract');
+assert.equal(mfDcDecide({ mean: -0.00248, quarters: [-0.00273, -0.00219, -0.00214, -0.00286] }), 'subtract');
+
 // 2. A steady offset, like the one in the masters that started this (-51 dBFS): subtracted exactly.
 const offset = -0.0028;
 const shifted = [tone(() => offset), tone(() => offset)];
