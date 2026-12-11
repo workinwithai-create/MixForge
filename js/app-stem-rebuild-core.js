@@ -81,6 +81,37 @@
     return `mixforge:${kind === 'master' ? 'master' : 'rebuild'}/${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
   }
 
+  // A short fingerprint of rendered audio: every sample of every channel, and its shape. The same render
+  // always gives the same one; a render that differs anywhere, even in one sample, gives another. A master is
+  // told apart by this, because the faders and the loudness target do not say everything that shaped it (the
+  // vocal rides, the corrections the mix stage chose).
+  // channels: Float32Array[]. Each sample is read as its 32 bits and stirred into two running hashes
+  // (the MurmurHash3 round, two seeds), so nothing is copied and ten minutes of stereo takes well under a second.
+  function audioFingerprint(channels, sampleRate = 0) {
+    let h1 = 0x9747b28c;
+    let h2 = 0x3c6ef372;
+    const stir = (word) => {
+      let k = Math.imul(word, 0xcc9e2d51);
+      k = (k << 15) | (k >>> 17);
+      k = Math.imul(k, 0x1b873593);
+      h1 ^= k; h1 = (h1 << 13) | (h1 >>> 19); h1 = (Math.imul(h1, 5) + 0xe6546b64) | 0;
+      h2 ^= k; h2 = (h2 << 11) | (h2 >>> 21); h2 = (Math.imul(h2, 9) + 0x7ed55d16) | 0;
+    };
+    const finish = (h) => {
+      h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b);
+      h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35);
+      h ^= h >>> 16;
+      return (h >>> 0).toString(16).padStart(8, '0');
+    };
+    stir(Math.round(Number(sampleRate) || 0));
+    for (const data of channels || []) {
+      stir(data.length); // where each channel ends, so the same samples cut differently are not the same audio
+      const words = new Uint32Array(data.buffer, data.byteOffset, data.length);
+      for (let i = 0; i < words.length; i++) stir(words[i]);
+    }
+    return `${finish(h1)}${finish(h2)}`;
+  }
+
   // Which of the stems a Forensic Fix asks for this rebuild already holds, so no new separation is needed.
   function coversStems(requested, available) {
     const have = new Set((available || []).map((n) => String(n).toLowerCase()));
@@ -167,5 +198,5 @@
     return title.length >= 3 ? title.slice(0, 80) : 'Your stems';
   }
 
-  globalThis.MixForgeStemRebuildCore = { pickStems, missingStems, sumStems, rebuildSourceKey, coversStems, pickOriginalMix, buildRunReceipt, commonTitle, SAFE_PEAK, STEM_ORDER };
+  globalThis.MixForgeStemRebuildCore = { pickStems, missingStems, sumStems, rebuildSourceKey, audioFingerprint, coversStems, pickOriginalMix, buildRunReceipt, commonTitle, SAFE_PEAK, STEM_ORDER };
 })();

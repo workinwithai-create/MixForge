@@ -377,4 +377,84 @@ assert.ok(hidden('rebuildActions'));
 assert.equal(fetches.length, 0);
 assert.equal(libraryCalls.length, 0);
 
+// 10. A second set of stems chosen while the first is still being read. The desk belongs to the last set
+//     chosen: when the slower, older read finishes (or fails) it changes nothing.
+{
+  const plainDecode = globalThis.decodeAudioDataSafe;
+  const rowNames = () => byId('rebuildRows').children.map((r) => r.children[0].textContent);
+  const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => realSetTimeout(r, 0)); };
+  // Reading the named file takes until release() is called.
+  const slow = (slowName) => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    globalThis.decodeAudioDataSafe = async (ctx, bytes) => {
+      if (new TextDecoder().decode(bytes) === slowName) await held;
+      return plainDecode(ctx, bytes);
+    };
+    return release;
+  };
+  const stillOnTheDesk = (names, what) => {
+    assert.deepEqual(rowNames(), names, `${what}: the older set does not take the desk back`);
+    assert.match(text('rebuildStatusLine'), /^2 stems ready/, `${what}: nothing is said over the set on the desk`);
+    assert.match(byId('rebuildStatusLine').className, /\bok\b/, what);
+    assert.ok(!hidden('rebuildActions'), `${what}: the set on the desk can still be mixed`);
+  };
+
+  // The older set is still on its first file.
+  let release = slow('Coal_Kick.wav');
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Kick.wav', 'Coal_Snare.wav', 'Coal_Gtr L.wav') } });
+  assert.match(text('rebuildStatusLine'), /^Reading “Coal_Kick\.wav” \(1 of 3\)/, 'the first set is still being read');
+  await fire(page.dropzone, 'drop', drop(fileSet('Coal_Lead Vox.wav', 'Coal_Bass DI.wav')));
+  assert.match(text('rebuildStatusLine'), /^2 stems ready/);
+  assert.deepEqual(rowNames(), ['Coal_Lead Vox', 'Coal_Bass DI']);
+  release();
+  await settle();
+  stillOnTheDesk(['Coal_Lead Vox', 'Coal_Bass DI'], 'older set still reading');
+
+  // The older set is on its last file, with nothing left to read after it.
+  release = slow('Coal_Snare.wav');
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Kick.wav', 'Coal_Snare.wav') } });
+  assert.match(text('rebuildStatusLine'), /^Reading “Coal_Snare\.wav” \(2 of 2\)/);
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Lead Vox.wav', 'Coal_Gtr L.wav') } });
+  release();
+  await settle();
+  stillOnTheDesk(['Coal_Lead Vox', 'Coal_Gtr L'], 'older set on its last file');
+
+  // The older set turns out to be unreadable: its refusal is about files nobody is mixing any more.
+  release = slow('notes.txt');
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('notes.txt', 'Coal_Kick.wav') } });
+  assert.match(text('rebuildStatusLine'), /^Reading “notes\.txt” \(1 of 2\)/);
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Lead Vox.wav', 'Coal_Gtr L.wav') } });
+  const errorsLogged = [];
+  console.error = (...args) => errorsLogged.push(args);
+  release();
+  await settle();
+  console.error = realError;
+  stillOnTheDesk(['Coal_Lead Vox', 'Coal_Gtr L'], 'older set unreadable');
+  assert.equal(errorsLogged.length, 0, 'nothing is reported for a set that was replaced');
+
+  // The older set is read, and is being brought to one sample rate, when the newer one is chosen.
+  globalThis.decodeAudioDataSafe = plainDecode;
+  audio['Coal_Room 2k.wav'] = (() => { const b = new FakeBuffer(2, 2 * LEN, 2 * RATE); b.data.forEach((ch) => ch.fill(0.1)); return b; })();
+  let renders = 0;
+  let rendered;
+  const rendering = new Promise((resolve) => { rendered = resolve; });
+  globalThis.OfflineCtx = class {
+    constructor(channels, length, rate) { this.shape = [channels, length, rate]; this.destination = {}; }
+    createBufferSource() { return { buffer: null, connect() {}, start() {} }; }
+    async startRendering() { renders++; await rendering; return new FakeBuffer(...this.shape); }
+  };
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Kick.wav', 'Coal_Room 2k.wav') } });
+  assert.equal(renders, 1, 'the older set is being resampled');
+  await fire(page.stemFilesInput, 'change', { target: { files: fileSet('Coal_Lead Vox.wav', 'Coal_Bass DI.wav') } });
+  rendered();
+  await settle();
+  stillOnTheDesk(['Coal_Lead Vox', 'Coal_Bass DI'], 'older set being resampled');
+  globalThis.OfflineCtx = null;
+
+  // The stems that are on the desk are the ones that get mixed.
+  await fire(byId('rebuildUseBtn'), 'click');
+  assert.deepEqual(state.libraryRebuild.roles, ['vocals', 'bass']);
+}
+
 console.log('stem desk local smoke ok');

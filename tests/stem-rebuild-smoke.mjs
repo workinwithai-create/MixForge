@@ -60,6 +60,54 @@ assert.notEqual(k1, k3);
 assert.notEqual(k1, k4);
 assert.match(k1, HUB_SOURCE_RULE);
 
+// A master is told apart by its audio. The fingerprint is the same for the same render and different for a
+// render that differs anywhere: one sample, the polarity, the channel order, the length, the sample rate.
+{
+  const ramp = (scale, length = 4096) => Float32Array.from({ length }, (_, i) => scale * Math.sin(i / 37));
+  const left = ramp(0.5);
+  const right = ramp(0.25);
+  const print = core.audioFingerprint([left, right], 44100);
+  assert.match(print, /^[0-9a-f]{16}$/);
+  assert.equal(core.audioFingerprint([Float32Array.from(left), Float32Array.from(right)], 44100), print, 'the same audio in other memory');
+  const seen = new Set([print]);
+  const differs = (channels, rate, what) => {
+    const other = core.audioFingerprint(channels, rate);
+    assert.ok(!seen.has(other), what);
+    seen.add(other);
+  };
+  const oneSample = Float32Array.from(left); oneSample[2000] += 1 / 32768;
+  differs([oneSample, right], 44100, 'one sample moved by a single 16-bit step');
+  const firstSample = Float32Array.from(left); firstSample[0] = 1 / 32768;
+  differs([firstSample, right], 44100, 'the very first sample');
+  const lastSample = Float32Array.from(right); lastSample[lastSample.length - 1] += 1 / 32768;
+  differs([left, lastSample], 44100, 'the very last sample of the last channel');
+  // Two flipped signs touch only the top bit of two samples: the case a plain multiply-and-add hash misses.
+  const twoSigns = Float32Array.from(left); twoSigns[10] = -twoSigns[10]; twoSigns[900] = -twoSigns[900];
+  differs([twoSigns, right], 44100, 'two samples with their sign flipped');
+  differs([left.map((v) => -v), right.map((v) => -v)], 44100, 'the whole master upside down');
+  differs([right, left], 44100, 'left and right swapped');
+  differs([left], 44100, 'one channel instead of two');
+  differs([left, left], 44100, 'the same channel twice');
+  // The same samples cut into channels differently are different audio.
+  differs([Float32Array.from([...left, ...right])], 44100, 'both channels end to end as one');
+  differs([left.subarray(0, 1000), Float32Array.from([...left.subarray(1000), ...right])], 44100, 'the same samples cut at another point');
+  assert.notEqual(print.slice(0, 8), print.slice(8), 'the two halves are two different hashes');
+  differs([Float32Array.from([...left, 0]), Float32Array.from([...right, 0])], 44100, 'one silent sample longer');
+  differs([left, right], 48000, 'another sample rate');
+  differs([ramp(0.5 * 10 ** (-0.1 / 20)), right], 44100, 'a tenth of a dB quieter');
+  // A view into a larger block of memory reads only its own samples.
+  const block = new Float32Array(left.length + 8); block.set(left, 4);
+  assert.equal(core.audioFingerprint([block.subarray(4, 4 + left.length), right], 44100), print);
+  assert.equal(core.audioFingerprint([], 0), core.audioFingerprint(null));
+  // In the key, the fingerprint rides along with the loudness target and still fits the Hub's rule.
+  const stems = [{ assetId: 'x', gainDb: 0 }, { assetId: 'y', gainDb: -3 }];
+  const withSound = (sound) => core.rebuildSourceKey(stems, { kind: 'master', extra: `-12/${sound}` });
+  assert.match(withSound(print), /^mixforge:master\/[0-9a-f]{16}$/);
+  assert.match(withSound(print), HUB_SOURCE_RULE);
+  assert.equal(withSound(print), withSound(print));
+  assert.notEqual(withSound(print), withSound([...seen][1]));
+}
+
 // Forensic Fix reuses the saved stems only when the song has every stem the scan asks for.
 assert.equal(core.coversStems(['vocals', 'bass'], ['vocals', 'bass', 'other']), true);
 assert.equal(core.coversStems(['vocals', 'drums'], ['vocals', 'bass', 'other']), false);
