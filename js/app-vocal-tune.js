@@ -217,16 +217,25 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
   // Vocal cleanup comes before tuning. When the musician has chosen Reduce or Remove on the vocal card,
   // clean the vocal here exactly as the cleanup step would (same render, same safety checks against the
   // whole mix) and hand back the cleaned vocal to tune. Null when there is nothing to clean.
+  // The mix the mix stage starts from. Normally that is the loaded mix. Stems brought to the desk with
+  // "clean each track" on start from the cleaned sum instead (state.mixBase, see mfMixStart in app-stems.js),
+  // and the vocal stem is then the cleaned vocal that sits inside that sum, not inside the loaded mix.
+  function stageStart() {
+    const base = state.mixBase;
+    return base && base.file === state.file && base.buffer ? { base, buffer: base.buffer } : { base: null, buffer: state.original };
+  }
+
   async function cleanedFirst(raw, show) {
     const cleanup = state.vocalCleanup;
-    if (!cleanup?.analysis || !cleanup.mode || cleanup.mode === 'preserve' || !state.original) return null;
+    const song = stageStart().buffer;
+    if (!cleanup?.analysis || !cleanup.mode || cleanup.mode === 'preserve' || !song) return null;
     if (typeof mfRenderVocalCleanup !== 'function' || typeof mfVocalMixCleanup !== 'function') return null;
     if (show) await show('Cleaning the vocal', 0);
     const mode = cleanup.mode;
     const rendered = await mfRenderVocalCleanup(raw, cleanup.analysis, mode);
-    const checked = mfVocalMixCleanup(state.original, raw, rendered.buffer, mode);
+    const checked = mfVocalMixCleanup(song, raw, rendered.buffer, mode);
     const strength = mfTuneCleanupStrength(checked.metrics, mode);
-    const length = Math.min(state.original.length, raw.length, rendered.buffer.length);
+    const length = Math.min(song.length, raw.length, rendered.buffer.length);
     return {
       cleanup, mode, strength, rendered, metrics: checked.metrics,
       chs: mfTuneCleanedVocal(channelsOf(raw), channelsOf(rendered.buffer), strength, length),
@@ -258,12 +267,17 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
       base = await previousRebuild(); // harmony only, nothing to clean: the lead is as it was sung
     } else {
       // The mix stage runs on the song as if it had been sung clean and in tune. Everything is put back whatever happens.
-      const original = state.original;
-      const tunedOriginal = bufferFrom(mfTuneMix(channelsOf(original), sung, result.lead, null, 0), original.sampleRate);
-      // Still the same song to anything that keeps settings per song while the swap is in place.
-      (globalThis.mixForgeSongAliases = globalThis.mixForgeSongAliases || new WeakMap()).set(tunedOriginal, original);
+      // What gets swapped is the mix the stage starts from: the loaded mix, or the cleaned sum of the tracks.
+      const start = stageStart();
+      const tunedStart = bufferFrom(mfTuneMix(channelsOf(start.buffer), sung, result.lead, null, 0), start.buffer.sampleRate);
       stems.vocals = bufferFrom(result.lead, raw.sampleRate);
-      state.original = tunedOriginal;
+      if (start.base) {
+        start.base.buffer = tunedStart; // the loaded mix (Original in the A/B) is left alone
+      } else {
+        // Still the same song to anything that keeps settings per song while the swap is in place.
+        (globalThis.mixForgeSongAliases = globalThis.mixForgeSongAliases || new WeakMap()).set(tunedStart, start.buffer);
+        state.original = tunedStart;
+      }
       if (pre) {
         // What the cleanup step would have recorded, and the mark that stops it running a second time.
         pre.cleanup.rendered = pre.rendered.buffer;
@@ -275,7 +289,8 @@ if (typeof document !== 'undefined' && typeof state !== 'undefined' && typeof MF
         base = await previousRebuild();
       } finally {
         stems.vocals = raw;
-        if (state.original === tunedOriginal) state.original = original;
+        if (start.base) { if (start.base.buffer === tunedStart) start.base.buffer = start.buffer; }
+        else if (state.original === tunedStart) state.original = start.buffer;
         if (pre) delete pre.cleanup.doneBeforeTuning;
       }
     }

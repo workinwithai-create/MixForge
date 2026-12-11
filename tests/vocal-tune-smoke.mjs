@@ -112,8 +112,11 @@ assert.match(mfTuneRunKey({ semitones: -2 }), /^\|vocal:shift=-2,tone=1\.00$/);
 const pageCode = readFileSync(new URL('../js/app-vocal-tune.js', import.meta.url), 'utf8');
 const stageCall = pageCode.indexOf('base = await previousRebuild();\n      } finally');
 assert.ok(stageCall > 0);
-assert.ok(pageCode.indexOf('stems.vocals = bufferFrom(result.lead') < stageCall && pageCode.indexOf('state.original = tunedOriginal;') < stageCall, 'both swaps are in place before the mix stage runs');
-assert.match(pageCode, /finally \{\s*stems\.vocals = raw;\s*if \(state\.original === tunedOriginal\) state\.original = original;/, 'stem and mix are restored even if the rebuild throws');
+assert.ok(pageCode.indexOf('stems.vocals = bufferFrom(result.lead') < stageCall
+  && pageCode.indexOf('state.original = tunedStart;') < stageCall
+  && pageCode.indexOf('start.base.buffer = tunedStart;') < stageCall, 'the stem and the mix the stage starts from are both swapped before the mix stage runs');
+assert.match(pageCode, /finally \{\s*stems\.vocals = raw;\s*if \(start\.base\) \{ if \(start\.base\.buffer === tunedStart\) start\.base\.buffer = start\.buffer; \}\s*else if \(state\.original === tunedStart\) state\.original = start\.buffer;/, 'stem and mix are restored even if the rebuild throws');
+// (tests/vocal-order-smoke.mjs runs this for real, for the loaded mix and for the cleaned sum of the tracks.)
 // The run receipt carries the tuning.
 const flow = readFileSync(new URL('../js/app-stem-rebuild.js', import.meta.url), 'utf8');
 assert.match(flow, /vocalTuning: typeof globalThis\.mixForgeVocalTuneApplied/);

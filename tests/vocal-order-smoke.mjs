@@ -35,6 +35,8 @@ function metrics(buffer) {
   };
 }
 
+// The mix a mix stage starts from, as app-stems.js has it: the loaded mix, or the cleaned sum of the tracks.
+const mixStart = () => { const base = context.state.mixBase; return base && base.file === context.state.file && base.buffer ? base.buffer : context.state.original; };
 // The stand-in mix stage: note what it was handed, give back the song it was shown.
 let handed = null, failMixStage = false;
 const context = vm.createContext({
@@ -46,11 +48,11 @@ const context = vm.createContext({
   rebuildCorrectedMix: async () => {
     const fail = failMixStage; failMixStage = false;
     handed = {
-      vocal: context.state.stemBuffers.vocals, song: context.state.original,
+      vocal: context.state.stemBuffers.vocals, song: context.state.original, start: mixStart(),
       cleanupAlreadyDone: Boolean(context.state.vocalCleanup?.doneBeforeTuning),
     };
     if (fail) throw new Error('mix stage failed');
-    handed.returned = clone(context.state.original);
+    handed.returned = clone(mixStart());
     return handed.returned;
   },
   renderReleaseMaster: async () => null, mfProGainBuffer: (buffer) => buffer,
@@ -195,6 +197,37 @@ const heavyTuned = await vm.runInContext('mfTuneVocal(MFPitch, [vocal.getChannel
 worst = 0;
 for (let c = 0; c < 2; c++) for (let i = 0; i < length; i++) worst = Math.max(worst, Math.abs(handed.vocal.getChannelData(c)[i] - heavyTuned.lead[c][i]));
 assert.equal(worst, 0, 'a held-back cleanup leaves the vocal tuned exactly as it was sung');
+
+// 7. Stems from a DAW with "clean each track" on: the mix stage starts from the cleaned sum of the tracks,
+//    not from the loaded mix. That sum is what gets the tuned vocal; the loaded mix is left alone.
+state.original = song; state.stemBuffers.vocals = vocal;
+context.vocal = vocal; context.song = song;
+state.vocalCleanup = { analysis, mode: 'preserve', rendered: null, renderStats: null, appliedMetrics: null };
+await rebuild(); // back on the first song: everything off again
+const cleanedSum = clone(song);
+for (let i = 0; i < length; i++) { cleanedSum.data[0][i] *= 0.9; cleanedSum.data[1][i] *= 0.9; } // stands in for the cleaned sum
+const cleanedVocal = clone(vocal);
+for (let i = 0; i < length; i++) { cleanedVocal.data[0][i] *= 0.9; cleanedVocal.data[1][i] *= 0.9; }
+state.file = { name: 'stems.wav' };
+state.mixBase = { file: state.file, buffer: cleanedSum };
+state.stemBuffers.vocals = cleanedVocal;
+Object.assign(state.vocalTune.settings, { snap: true, key: 'A', scale: 'minor', strength: 1 });
+out = await rebuild();
+same(handed.song, song, 'with a cleaned sum in play the loaded mix is not swapped');
+differ(handed.start, cleanedSum, 'the mix stage starts from the cleaned sum with the tuned vocal in it');
+assert.ok(Math.abs(hz(handed.vocal) - 220) < 1, `the stem is tuned (got ${hz(handed.vocal).toFixed(2)} Hz)`);
+let gap = 0;
+for (let c = 0; c < 2; c++) { const s = handed.start.getChannelData(c), v = handed.vocal.getChannelData(c), o = cleanedSum.data[c], w = cleanedVocal.data[c]; for (let i = 0; i < length; i++) gap = Math.max(gap, Math.abs((s[i] - v[i]) - (o[i] - w[i]))); }
+assert.ok(gap < 1e-5, `the band inside the cleaned sum is untouched (worst difference ${gap.toExponential(2)})`);
+same(state.mixBase.buffer, cleanedSum, 'the cleaned sum is put back');
+same(state.stemBuffers.vocals, cleanedVocal, 'the cleaned vocal stem is put back');
+same(state.original, song);
+// The same holds when that mix stage fails.
+failMixStage = true;
+await assert.rejects(rebuild(), /mix stage failed/);
+same(state.mixBase.buffer, cleanedSum, 'after a failure the cleaned sum is put back');
+same(state.stemBuffers.vocals, cleanedVocal);
+state.mixBase = null; state.file = null;
 
 // The two small sums the tuning file exports for this.
 const { mfTuneCleanedVocal, mfTuneCleanupStrength } = (() => { const sandbox = { module: { exports: {} }, console }; vm.runInNewContext(fs.readFileSync(new URL('../js/app-vocal-tune.js', import.meta.url), 'utf8'), sandbox); return sandbox.module.exports; })();
