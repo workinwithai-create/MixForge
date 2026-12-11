@@ -139,7 +139,7 @@ function mfAutoRunOutcome({ plan, suspects = [], problems = 0, splitError = null
     text = `Mastered as one mix. The scan found problems in ${needed} that can only be fixed with the song split into its parts, and splitting is switched off, so they are still in the master.`;
   } else if (plan.unfixed === 'no-stem-license') {
     kind = 'warn';
-    text = `Mastered as one mix. The scan found problems in ${needed} that need the song split into its parts, and this license does not include stems, so they are still in the master.`;
+    text = `Mastered as one mix. The scan found problems in ${needed} that need the song split into its parts. Splitting needs a MixForge or Forge Pass license, so they are still in the master.`;
   } else if (where) {
     // The scan named parts, and the path rule still chose not to split. That is not "nothing found".
     kind = 'warn';

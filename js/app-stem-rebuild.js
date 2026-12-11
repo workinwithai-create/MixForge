@@ -713,7 +713,9 @@
       reveal('verifyPanel');
       setStatus('masterStatus', 'Release master rendered from the stems and measured again after limiting.', 'ok');
 
-      const target = Number($('targetLufs')?.value || -12);
+      // The loudness this master was really made for: the master plan's, which is the menu's unless the
+      // musician moved the loudness control.
+      const target = Number(state.masterPlan?.targetLufs ?? $('targetLufs')?.value ?? -12);
       const keyParts = parts.map((p) => ({ assetId: p.asset?.id || p.key, gainDb: p.gainDb, muted: p.muted }));
       // The library keeps one copy of a master it already holds and tells masters apart by this key, so the key
       // follows the rendered audio itself: the same master again is saved once, and a master that came out
@@ -737,6 +739,7 @@
         tracks: cleanup,
         stemCheck: stemCheck?.receipt || null,
         corrections: globalThis.mixForgeCriticGate?.receipts || [],
+        vocalTuning: typeof globalThis.mixForgeVocalTuneApplied === 'function' ? globalThis.mixForgeVocalTuneApplied() : null,
         masterPlan: state.masterPlan, finalMetrics: state.finalMetrics,
         truePeakDb: state.masterConstraint?.truePeakDb ?? null,
       });
