@@ -49,13 +49,13 @@
       <p>Fix mix problems, then master for release. Drop in one finished mix, or bring your stems and let MixForge mix them first. Start with Quick Master for a fast Original vs Master A/B — or open Forensic Fix when you need timeline evidence and honest stem investigation. Gemini may listen to a compact mix excerpt; it does not judge vocal performance.</p>
       <div class="pipeline" aria-label="MixForge pipeline"><span>Observe</span><b>→</b><span>Locate</span><b>→</b><span>Isolate</span><b>→</b><span>Confirm</span><b>→</b><span>Repair</span><b>→</b><span>Verify</span></div>
       <p class="pipeline-note" id="pipelineNote">Quick Master skips Isolate / Confirm / Repair: Observe → Locate → Master → Verify. Gemini listens to the mix/master, not vocal performance (AuraMix).</p>
-      <div class="hero-modes" id="heroModeRow"><span>Quick Master</span><b>or</b><span>Forensic Fix</span><i>Mix repair + release master · vocals live in <a href="https://auramix.workinwithai.com" target="_blank" rel="noopener noreferrer">AuraMix</a></i></div>
+      <div class="hero-modes" id="heroModeRow"><span>Quick Master</span><b>or</b><span>Forensic Fix</span><i>Mix repair + release master · vocal tuning and harmony once a song is split · full vocal production in <a href="https://auramix.workinwithai.com" target="_blank" rel="noopener noreferrer">AuraMix</a></i></div>
       <p class="library-entry"><a class="library-link" href="/library.html">My song library →</a> play your saved mixes and stems, or put a song back together from its stems and master it without splitting it again</p>
     </header>
     <aside class="license-bar" id="licenseBar" data-state="checking" aria-live="polite">
       <div class="license-copy">
         <strong id="licenseStatus">Checking MixForge license…</strong>
-        <p id="licenseDetail">Stereo audit stays free. Quick Master, Forensic Fix, and WAV export need MixForge ($9/mo) or the Forge Pass ($24/mo).</p>
+        <p id="licenseDetail">Scan your mix and run Quick Master free, then compare the master with your mix. Downloading the WAV and Forensic Fix need MixForge ($9/mo) or the Forge Pass ($24/mo).</p>
       </div>
       <div class="license-actions">
         <a class="secondary license-btn" id="licenseSignInBtn" href="https://workinwithai.com/login?next=https%3A%2F%2Fmixforge.workinwithai.com%2F">Sign in</a>
@@ -109,10 +109,10 @@
       <section class="problem-timeline master-timeline" id="masterTimeline" aria-live="polite"></section>
       <div class="export-safety hidden" id="exportSafety"><p id="exportSafetyMsg"></p><label class="export-override"><input type="checkbox" id="exportOverride"> Export anyway — I accept a clipped or over-ceiling master</label></div>
       <div class="actions export-actions"><button class="primary" id="exportBtn">Download release WAV</button><button class="primary" id="exportSaveBtn" type="button" hidden>Save release WAV to Files</button></div>
-      <p class="export-license-hint" id="exportLicenseHint">Release WAV download needs a MixForge or Forge Pass license.</p>
+      <p class="export-license-hint" id="exportLicenseHint">Like what you hear? Downloading the WAV needs MixForge ($9/mo) or the Forge Pass ($24/mo). Your song stays loaded while you check out.</p>
       <div class="status" id="exportStatus" aria-live="polite"></div>
     </section>
-    <footer><img class="pds-foot" src="/pipe-dreams-studio.webp" width="900" height="846" loading="lazy" alt="Pipe Dreams Studio, by MPJrecords">MixForge 2.9.1 · Quick Master or Forensic Fix · license required to master or export · stereo audit stays free · © 2026 Workin' With AI</footer>
+    <footer><img class="pds-foot" src="/pipe-dreams-studio.webp" width="900" height="846" loading="lazy" alt="Pipe Dreams Studio, by MPJrecords">MixForge 2.9.1 · Quick Master or Forensic Fix · scan and Quick Master are free · a license is needed to download or split · © 2026 Workin' With AI</footer>
   </main>
   <script src="/js/app-init.js?v=2.9.1" defer></script>
   <script src="/js/app-metrics.js?v=2.9.1" defer></script>
@@ -154,6 +154,7 @@
   <script src="/js/app-stem-reliability-core.js?v=2.9.1" defer></script>
   <script src="/js/app-track-clean-core.js?v=2.9.1" defer></script>
   <script src="/js/app-stem-rebuild.js?v=2.9.1" defer></script>
+  <script src="/js/app-keep-song.js?v=2.9.1" defer></script>
   <script src="/js/app-master-controls.js?v=2.9.1" defer></script>
   <script src="/js/app-pitch-engine.js?v=2.9.1" defer></script>
   <script src="/js/app-vocal-tune.js?v=2.9.1" defer></script>

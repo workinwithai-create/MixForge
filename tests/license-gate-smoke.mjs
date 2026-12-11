@@ -71,7 +71,10 @@ hub.status = {
   loginUrl: 'https://workinwithai.com/login?next=https://mixforge.workinwithai.com/',
   checkoutUrl: 'https://workinwithai.com/#pricing',
 };
-for (const feature of ['quickMaster', 'forensicStems', 'export']) {
+// Hearing a master is free; taking it away (export) and splitting a song (stems, a paid GPU) are not.
+assert.match(hubSource, /const MF_FREE_MASTER_PREVIEW = true;/);
+assert.equal(hub.requireEntitlement('quickMaster').ok, true, 'Quick Master is free to hear');
+for (const feature of ['forensicStems', 'export']) {
   const gate = hub.requireEntitlement(feature);
   assert.equal(gate.ok, false, `${feature} must be gated when unpaid`);
   assert.notEqual(gate.reason, 'ungated-preview');
@@ -80,8 +83,11 @@ for (const feature of ['quickMaster', 'forensicStems', 'export']) {
 assert.equal(hub.requireEntitlement('stereoAudit').ok, true);
 
 const legacyQuick = vm.runInContext("MixForgeHub.requireEntitlement('quickMaster')", context);
-assert.equal(legacyQuick.ok, false, 'musician UX closed-over gate must delegate to the real Hub client');
-assert.notEqual(legacyQuick.reason, 'ungated-preview');
+assert.equal(legacyQuick.ok, true, 'Quick Master is free through the musician UX gate too');
+assert.notEqual(legacyQuick.reason, 'ungated-preview', 'and that answer comes from the real Hub client, not the old ungated stub');
+const legacyExport = vm.runInContext("MixForgeHub.requireEntitlement('export')", context);
+assert.equal(legacyExport.ok, false, 'musician UX closed-over gate must delegate to the real Hub client');
+assert.notEqual(legacyExport.reason, 'ungated-preview');
 
 hub.status.entitled = true;
 hub.status.hasMix = true;

@@ -98,9 +98,21 @@ $('exportBtn').addEventListener('click', async () => {
   const license = (globalThis.MixForgeHub && typeof MixForgeHub.requireEntitlement === 'function')
     ? MixForgeHub.requireEntitlement('export')
     : { ok: false, reason: 'login', redirectUrl: 'https://workinwithai.com/#pricing' };
-  if (!license.ok) {
+  if (!license.ok && !globalThis.MixForgeHub) {
+    // The license client did not load at all: fail closed, and say so as the fault it is.
     setStatus('exportStatus', `Release WAV download needs a MixForge or Forge Pass license (${license.reason}).`, 'error');
     if (license.redirectUrl && globalThis.location && typeof globalThis.location.href === 'string') {
+      globalThis.location.href = license.redirectUrl;
+    }
+    return;
+  }
+  if (!license.ok) {
+    // The master has been heard; this is where the license is asked for. The loaded song is put aside in
+    // this browser first (app-keep-song.js), so it is here again when they come back from checkout.
+    setStatus('exportStatus', `Downloading the WAV needs a MixForge ($9/mo) or Forge Pass ($24/mo) license. Opening ${license.reason === 'login' ? 'sign-in' : 'checkout'} — your song will be here when you come back.`, 'warn');
+    if (typeof globalThis.MixForgeHub?.startCheckout === 'function') {
+      void globalThis.MixForgeHub.startCheckout('mix-monthly');
+    } else if (license.redirectUrl && globalThis.location && typeof globalThis.location.href === 'string') {
       globalThis.location.href = license.redirectUrl;
     }
     return;

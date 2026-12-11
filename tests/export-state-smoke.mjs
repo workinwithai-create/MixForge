@@ -149,10 +149,22 @@ context.state.exportOverride = false;
 
 context.MixForgeHub = unpaidHub();
 await exportButton.handler();
-assert.equal(statuses.at(-1).kind, 'error');
+// Not an error: the master is ready, and this is where the license is offered.
+assert.equal(statuses.at(-1).kind, 'warn');
 assert.match(statuses.at(-1).message, /license/i);
+assert.match(statuses.at(-1).message, /your song will be here when you come back/);
 assert.notEqual(statuses.at(-1).reason, 'ungated-preview');
 assert.match(redirects.at(-1) || '', /workinwithai\.com/);
+assert.equal(downloads.length, 0);
+
+// With the real Hub client the Download button goes to checkout through startCheckout (which puts the song
+// aside first), and still downloads nothing.
+const checkouts = [];
+context.MixForgeHub = { ...unpaidHub(), startCheckout: (key) => { checkouts.push(key); return Promise.resolve({ ok: true }); } };
+const redirectsBefore = redirects.length;
+await exportButton.handler();
+assert.deepEqual(checkouts, ['mix-monthly']);
+assert.equal(redirects.length, redirectsBefore, 'checkout does the leaving; the button does not redirect on its own as well');
 assert.equal(downloads.length, 0);
 
 context.MixForgeHub = entitledHub();
