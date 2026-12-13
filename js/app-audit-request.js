@@ -75,6 +75,8 @@ function isTimeoutAIError(error) {
 
 function isRetryableAIError(error) {
   if (!error) return false;
+  // A refusal from the free-use limit, or a sign-in or license refusal, will not change on a second try.
+  if (/^(free-listen-limit|free-listen-busy|sign-in-required|license-required|origin-not-allowed)$/.test(String(error.code || ''))) return false;
   const status = Number(error.status);
   if (status === 408 || status === 429 || status >= 500) return true;
   if (isTimeoutAIError(error)) return true;
@@ -84,6 +86,9 @@ function isRetryableAIError(error) {
 
 function aiFallbackStatusMessage(error) {
   const text = String(error?.message || error || '');
+  if (error?.code === 'free-listen-limit' || error?.code === 'free-listen-busy') {
+    return 'Free AI listening is used up for now — using measurements only. Sign in for more.';
+  }
   if (/GEMINI_API_KEY|listening model not configured/i.test(text)) {
     return 'Listening model not configured — using measurements only.';
   }
@@ -139,6 +144,7 @@ async function requestAIOnce(payload, options) {
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || `AI request failed (${response.status})`);
       error.status = response.status;
+      if (data.code) error.code = String(data.code);
       throw error;
     }
     return data.plan;

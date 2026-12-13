@@ -42,7 +42,7 @@ The level ranges and ride limits are product heuristics, written down in `js/app
 - **A split that fails part of the way is not started again.** If the parts did not download, the next press fetches them from the same split (its links are good for about an hour). If the page stopped waiting for the job, the next press picks the same job up. Either way no more stems are counted, and the line under the button says which of the two it will do.
 - **A run belongs to the file it started on.** While it is going, the step-by-step buttons and the drop area are held, and a file dropped anyway is turned away with a line. If another file is loaded all the same, every step stops before it writes anything, the new file starts clean, and the line says the run was stopped. The button does not start on top of a step you started by hand.
 - **The last line** says what was done, how many of the corrections tried were kept, the master's loudness and peak, and whether it passed its release checks. A mix that was mastered whole with problems the scan noted says so and names the parts the scan pointed at; it is not reported as clean.
-- The scan is free. Mixing and mastering need a license, as before.
+- The scan is free, and since 2.10.0 so is mastering the mix as it stands (Quick Master): anyone can hear a master and A/B it. Splitting, mixing from stems and downloading need a license.
 
 The decisions are pure functions in `js/app-one-click.js` (`mfPlanAutoRun`, `mfAutoRunOutcome`), tested in `tests/one-click-smoke.mjs`. `tests/one-click-real-steps-smoke.mjs` runs the button with the real scan, split, plan and master steps behind it and loads another file at each point; `tests/split-job-smoke.mjs` runs the real upload-and-split job against a stand-in service.
 
@@ -92,7 +92,9 @@ Open `https://mix.workinwithai.com`, sign in, and you stay on that address. Ever
 
 ## License and checkout
 
-Stereo audit stays free. Quick Master, Forensic Fix, and WAV export require an active MixForge (`mix`) or Forge Pass (`bundle`) entitlement.
+Stereo audit and Quick Master are free: a visitor can scan a mix, render a master and A/B it against the mix without signing in. Forensic Fix (splitting a song runs on a paid GPU), Mix and master from stems, and downloading the WAV or the report require an active MixForge (`mix`) or Forge Pass (`bundle`) entitlement. The free preview is one constant, `MF_FREE_MASTER_PREVIEW` in `js/app-hub-entitlement.js`; set it to `false` to put Quick Master back behind the license.
+
+When an unlicensed visitor presses Download, MixForge opens checkout and first puts the loaded song aside in that browser (`js/app-keep-song.js`, IndexedDB, never uploaded), so the song is loaded again when they come back from sign-in or Stripe.
 
 - Live Hub checkout: `POST https://workinwithai.com/api/checkout` with `{ lookupKey, returnTo }`.
   - MixForge monthly lookup key: `mix-monthly` ($9)

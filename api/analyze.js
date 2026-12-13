@@ -1,3 +1,5 @@
+import { checkAIAllowance } from './_ai-guard.js';
+
 const CANONICAL_STEMS = new Set(['vocals', 'bass', 'drums', 'other']);
 const STEM_ALIASES = { guitars: 'other', keys: 'other' };
 const GEMINI_TIMEOUT_MS = 52000;
@@ -246,6 +248,12 @@ export default async function handler(req, res) {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const phase = body.phase === 'stems' ? 'stems' : 'mix';
+    // Anyone can reach the free scan, so the AI step is limited before any model is called.
+    // When it is refused the app carries on with its own measurements.
+    const allowance = await checkAIAllowance(req, phase);
+    if (!allowance.allowed) {
+      return json(res, allowance.status, { ok: false, error: allowance.message, code: allowance.code });
+    }
     const plan = phase === 'stems' ? await callAnthropicStems(body) : await callGeminiMix(body);
     return json(res, 200, { ok: true, plan, provider: phase === 'stems' ? 'anthropic' : 'gemini-audio' });
   } catch (error) {

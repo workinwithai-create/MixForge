@@ -1,14 +1,19 @@
 'use strict';
 
 // MixForge Hub entitlement + checkout client.
-// Stereo audit is free. Paid features: quickMaster, forensicStems, export.
+// Free: the stereo audit, and Quick Master (render a master and A/B it against your mix).
+// Paid: forensicStems (splitting a song runs on a paid GPU) and export (downloading the WAV or the report).
 // Uses a distinct lexical name so it can safely load after the legacy musician UX object.
 const MF_HUB_ORIGIN = 'https://workinwithai.com';
 const MF_HUB_ENTITLEMENTS_URL = 'https://workinwithai.com/api/entitlements/me';
 const MF_HUB_CHECKOUT_URL = 'https://workinwithai.com/api/checkout';
 const MF_APP_ORIGIN = 'https://mixforge.workinwithai.com';
 const MF_LICENSE_KEY = 'mixforge-license-v1';
-const MF_PAID_FEATURES = new Set(['quickMaster', 'forensicStems', 'export']);
+// Hearing a master is free. Quick Master renders on the visitor's own device, so it costs nothing to run,
+// and nobody pays for a master they have not heard. The license is asked for when they want to take the
+// file away. Set this to false to put Quick Master back behind the license.
+const MF_FREE_MASTER_PREVIEW = true;
+const MF_PAID_FEATURES = new Set(MF_FREE_MASTER_PREVIEW ? ['forensicStems', 'export'] : ['quickMaster', 'forensicStems', 'export']);
 const MF_FETCH_TIMEOUT_MS = 4000;
 
 function mfFirstPartyReturn() {
@@ -136,7 +141,7 @@ async function mfFetchJson(url, options = {}, timeoutMs = MF_FETCH_TIMEOUT_MS) {
 const MixForgeHubClient = {
   product: 'mixforge',
   pricing: { mixforgeMonthly: 9, forgePassMonthly: 24 },
-  features: { quickMaster: false, forensicStems: false, export: false, stereoAudit: true },
+  features: { quickMaster: MF_FREE_MASTER_PREVIEW, forensicStems: false, export: false, stereoAudit: true },
   status: mfDefaultStatus('login'),
   studioStatus: null,
 
@@ -151,7 +156,7 @@ const MixForgeHubClient = {
     if (trusted.license) mfStoreLicense(trusted.license);
     this.studioStatus = trusted;
     this.status = mfPickRicher(trusted, this.status);
-    this.features.quickMaster = Boolean(this.status.entitled);
+    this.features.quickMaster = MF_FREE_MASTER_PREVIEW || Boolean(this.status.entitled);
     this.features.forensicStems = Boolean(this.status.entitled);
     this.features.export = Boolean(this.status.entitled);
     this.render();
@@ -181,7 +186,7 @@ const MixForgeHubClient = {
     const returnTo = mfFirstPartyReturn();
     if (!this.studioStatus) {
       this.status = mfDefaultStatus('login');
-      this.features.quickMaster = false;
+      this.features.quickMaster = MF_FREE_MASTER_PREVIEW;
       this.features.forensicStems = false;
       this.features.export = false;
     } else {
@@ -215,7 +220,7 @@ const MixForgeHubClient = {
     if (this.status.reason === 'ungated-preview' || this.status.reason === 'anonymous' || this.status.reason === 'checking') {
       this.status.reason = this.status.entitled ? 'ok' : (this.status.signedIn ? 'subscribe' : 'login');
     }
-    this.features.quickMaster = this.status.entitled;
+    this.features.quickMaster = MF_FREE_MASTER_PREVIEW || this.status.entitled;
     this.features.forensicStems = this.status.entitled;
     this.features.export = this.status.entitled;
     this.render();
@@ -274,13 +279,15 @@ const MixForgeHubClient = {
       label.textContent = status.entitled
         ? (status.hasBundle ? 'Forge Pass active' : 'MixForge license active')
         : status.signedIn
-          ? 'Signed in — MixForge license needed'
-          : 'Sign in to unlock mastering and export';
+          ? (MF_FREE_MASTER_PREVIEW ? 'Signed in — hear your master free' : 'Signed in — MixForge license needed')
+          : (MF_FREE_MASTER_PREVIEW ? 'Hear your master free' : 'Sign in to unlock mastering and export');
     }
     if (detail) {
       detail.textContent = status.entitled
-        ? `Licensed as ${status.email || 'this account'}. Stereo audit stays free; Quick Master, Forensic Fix, and WAV export are unlocked.`
-        : 'Stereo audit stays free. Quick Master, Forensic Fix, and WAV export need MixForge ($9/mo) or the Forge Pass ($24/mo).';
+        ? `Licensed as ${status.email || 'this account'}. Everything is unlocked: Quick Master, Forensic Fix, and WAV download.`
+        : MF_FREE_MASTER_PREVIEW
+          ? 'Scan your mix and run Quick Master free, then compare the master with your mix. Downloading the WAV and Forensic Fix need MixForge ($9/mo) or the Forge Pass ($24/mo).'
+          : 'Stereo audit stays free. Quick Master, Forensic Fix, and WAV export need MixForge ($9/mo) or the Forge Pass ($24/mo).';
     }
     if (hint) hint.hidden = Boolean(status.entitled);
     return status;

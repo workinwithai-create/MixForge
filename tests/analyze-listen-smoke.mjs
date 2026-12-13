@@ -109,8 +109,19 @@ assert.equal(listened.body.plan.summary, 'muddy chorus');
 assert.equal(geminiCalls, 1);
 
 delete process.env.ANTHROPIC_API_KEY;
+// The AI stem plan is for paid users: a visitor who is not signed in is refused before any model is called.
+const stemsAnon = mockRes();
+await handler({ method: 'POST', headers: {}, body: { phase: 'stems', stems: { vocals: { lufs: -18 } } } }, stemsAnon);
+assert.equal(stemsAnon.statusCode, 401);
+assert.equal(stemsAnon.body.code, 'sign-in-required');
+
+// A founder signed in through the Hub reaches the model step.
+globalThis.fetch = async (url) => {
+  assert.match(String(url), /workinwithai\.com\/api\/entitlements\/me/);
+  return { ok: true, status: 200, json: async () => ({ signedIn: true, email: 'workinwithai@gmail.com', userId: 'founder-1' }) };
+};
 const stemsMissing = mockRes();
-await handler({ method: 'POST', body: { phase: 'stems', stems: { vocals: { lufs: -18 } } } }, stemsMissing);
+await handler({ method: 'POST', headers: { cookie: 'sb=1' }, body: { phase: 'stems', stems: { vocals: { lufs: -18 } } } }, stemsMissing);
 assert.equal(stemsMissing.statusCode, 400);
 assert.match(stemsMissing.body.error, /ANTHROPIC_API_KEY/);
 
