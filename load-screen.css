@@ -1,0 +1,31 @@
+/* Load screen touch-ups (unslop pass, Dec 2026).
+   Loaded last. Same Pipe Dreams colours and fonts; this only makes the small reading text easier to read,
+   lifts contrast on things that were too dim, and gives the main button the full width on a phone.
+   Remove the <link> to this file and the Load screen looks as it did in 2.10.0. */
+
+/* Reading text: nothing a musician has to read sits below 14px */
+.hero-modes i,.stems-door small,.one-click-option,.license-copy p,.panel-title p{font-size:.875rem;line-height:1.5}
+.dropzone small{font-size:.8125rem}
+.library-entry{line-height:1.5}
+
+/* The line under Quick Master / Forensic Fix gets its own row instead of trailing after the pills */
+.hero-modes i{flex:1 1 100%;margin-top:2px}
+
+/* Field labels: still engraved capitals, a size up and a little less spread so they read at a glance */
+.field-label,.controls-grid label{font-size:.75rem;letter-spacing:.12em}
+
+/* Steps that are not open yet stay readable, so the whole road is visible from the start */
+.mf-steps button:disabled{opacity:.62}
+
+/* Waiting buttons: dimmed, not gone */
+button.secondary:disabled{opacity:.6}
+button.primary:disabled{opacity:.55}
+
+/* Footer: the faint brown was too close to the black */
+footer{color:#9a8571}
+
+/* Phone: the main action is a full-width, thumb-sized bar */
+@media (max-width:660px){
+  .one-click-actions{flex-direction:column;align-items:stretch}
+  .one-click-actions button{width:100%;min-height:48px}
+}
