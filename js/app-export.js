@@ -121,9 +121,11 @@ $('exportBtn').addEventListener('click', async () => {
   setStatus('exportStatus', 'Encoding release WAV…', 'busy');
   try {
     const bitDepth = Number($('bitDepth').value) === 16 ? 16 : 24;
+    const sourceFile = state.file;
     const blob = await encodeWav(state.master, bitDepth, (percent) => setStatus('exportStatus', `Encoding ${bitDepth}-bit WAV… ${percent}%`, 'busy'));
     const base = (state.file?.name || 'mix').replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_');
     const filename = `${base}-mixforge-release-${bitDepth}bit.wav`;
+    if (typeof mfHistory === 'function') mfHistory(sourceFile,'master',blob,filename,bitDepth);
     if (mfNeedsSaveGesture()) {
       mfStagePhoneExport(blob, filename, gate);
       return;

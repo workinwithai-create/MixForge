@@ -16,6 +16,18 @@
     // A song handed over from another room ("?song=<id>") keeps its id: the stems join that song.
     const handed = state.librarySong?.id || null;
     state.lastSeparation = { file, outputs: { ...(outputs || {}) }, stems: [...stems], at: Date.now(), songId: handed, handedOver: Boolean(handed), savedParts: [], savedSongId: null };
+    if (typeof mfHistoryFiles !== 'undefined' && mfHistoryFiles.has(file)) {
+      void (async () => {
+        for (const stem of stems) {
+          if (!outputs?.[stem] || state.file !== file) continue;
+          try {
+            const response = await fetch(outputs[stem]);
+            if (!response.ok) throw new Error('Stem unavailable');
+            mfHistory(file,'stem',await response.blob(),stem);
+          } catch (error) { console.warn('Catalog stem copy failed',error); }
+        }
+      })();
+    }
     showSaveButton();
     return outputs;
   };

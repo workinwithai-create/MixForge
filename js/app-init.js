@@ -1,5 +1,23 @@
 'use strict';
 
+// Pin each decoded input to its opening Studio song, including delayed exports.
+const mfHistoryFiles = new WeakMap();
+let mfHistoryBinding;
+if (typeof window !== 'undefined' && window.parent !== window && window.addEventListener) {
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || !['https://studio.workinwithai.com','https://pipe-dreams-warehouse.vercel.app'].includes(event.origin)) return;
+    if (event.data?.type !== 'PDS_MIX_BIND' || !event.data.token) return;
+    mfHistoryBinding = {origin:event.origin,token:event.data.token};
+  });
+}
+function mfHistory(file,kind,blob,name,bitDepth) {
+  const link = mfHistoryFiles.get(file);
+  if (!link || link.token !== mfHistoryBinding?.token) return;
+  try {
+    window.parent.postMessage({type:'PDS_MIX_HISTORY',token:link.token,kind,blob,name,bitDepth},link.origin);
+  } catch (error) { console.warn('Catalog copy unavailable',error); }
+}
+
 const $ = (id) => document.getElementById(id);
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 const dbToGain = (db) => Math.pow(10, db / 20);
@@ -163,6 +181,7 @@ function decodeAudioDataSafe(ctx, bytes) {
 
 async function loadFile(file) {
   if (!file) return;
+  const historyLink = typeof mfHistoryBinding === 'undefined' ? null : mfHistoryBinding;
   const token = ++state.loadToken;
   if (file.size === 0) {
     setStatus('auditStatus', 'This file is not downloaded to the phone yet. Download it in Files, then choose it again.', 'error');
@@ -190,6 +209,10 @@ async function loadFile(file) {
     if (!decoded.length || !decoded.numberOfChannels) throw new Error('The file contained no decodable audio.');
 
     state.file = file;
+    if (historyLink) {
+      mfHistoryFiles.set(file,historyLink);
+      mfHistory(file,'original',file,file.name);
+    }
     state.original = decoded;
     state.corrected = null;
     state.master = null;
