@@ -181,7 +181,7 @@ function decodeAudioDataSafe(ctx, bytes) {
 
 async function loadFile(file) {
   if (!file) return;
-  const historyLink = mfHistoryBinding;
+  const historyLink = typeof mfHistoryBinding === 'undefined' ? null : mfHistoryBinding;
   const token = ++state.loadToken;
   if (file.size === 0) {
     setStatus('auditStatus', 'This file is not downloaded to the phone yet. Download it in Files, then choose it again.', 'error');
