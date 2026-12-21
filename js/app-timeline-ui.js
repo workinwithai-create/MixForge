@@ -97,6 +97,7 @@ async function mfTimelinePlay(marker, useMaster = false) {
   };
   state.timelineSource = source;
   source.start(0, start, duration);
+  if (!useMaster) state.onTimelinePlay?.(source, start);
 }
 
 function mfTimelineRenderSelfCheck(check) {

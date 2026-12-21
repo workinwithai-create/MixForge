@@ -1,0 +1,111 @@
+/* A copper signal display. The canvas pixels are cached during playback;
+   only the played region and cursor move. */
+.mf-wave {
+  --played: 0%;
+  display: block;
+  width: 100%;
+  height: clamp(112px, 18vh, 206px);
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #574436;
+  border-radius: 8px;
+  background: linear-gradient(#0a0909, #100d0c 55%, #090808);
+  box-shadow: inset 0 0 0 2px #050506, inset 0 0 0 3px #27221e, 0 1px 2px #000;
+}
+.mf-wave::before {
+  content: "";
+  position: absolute;
+  inset: 9% 1% 0;
+  background:
+    repeating-linear-gradient(90deg, #ac8f71 0 1px, transparent 1px 10%) 0 0 / 100% 6% no-repeat,
+    repeating-linear-gradient(90deg, #816952 0 1px, transparent 1px 1%) 0 0 / 100% 3% no-repeat,
+    repeating-linear-gradient(90deg, #77563f2b 0 1px, transparent 1px 10%);
+}
+.mf-wave canvas {
+  position: absolute;
+  top: 19%;
+  left: 0;
+  width: 100%;
+  height: 70%;
+  pointer-events: none;
+}
+.mf-wave .mf-played {
+  clip-path: inset(0 calc(100% - var(--played)) 0 0);
+}
+.mf-wave::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 6%;
+  bottom: 2px;
+  left: clamp(2px, var(--played), 100% - 3px);
+  width: 11px;
+  background: linear-gradient(90deg, #ffe0a8, #ffa13c);
+  clip-path: polygon(0 0,100% 5px,2px 10px,2px 100%,0 100%);
+}
+#dropzone .mf-wave {
+  height: clamp(58px, 9vh, 110px);
+  border-radius: 6px;
+}
+#dropzone:not(.loaded) .mf-wave, #dropzone .mf-wave::after { display: none; }
+#dropzone .mf-wave canvas { top: 13%; height: 80%; }
+#dropzone .mf-wave::before { top: 6%; }
+#problemTimeline .timeline-track:has(.mf-wave) {
+  height: auto;
+  border: none;
+  overflow: visible;
+}
+#problemTimeline .timeline-track .mf-wave { height: clamp(106px, 16vh, 185px); }
+#problemTimeline .timeline-track:has(.mf-wave) .timeline-pin {
+  top: 3px;
+  bottom: auto;
+  height: 17%;
+  min-height: 22px;
+  min-width: 8px;
+  padding: 0;
+  border-radius: 2px;
+  opacity: .78;
+}
+#problemTimeline .timeline-track .timeline-pin:is(:focus-visible, :hover) {
+  z-index: 1;
+  opacity: 1;
+}
+.mf-steps-on .preview-transport:has(.mf-wave) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px 4px;
+  min-width: 0;
+}
+.preview-transport:has(.mf-wave) .transport-seek-row { display: contents; }
+.preview-transport:has(.mf-wave) .transport-buttons { grid-area: 2 / 2; }
+.preview-transport:has(.mf-wave) :is(#previewCurrent, #previewDuration) {
+  color: var(--console-amber, #ffbc61);
+  font: 500 clamp(.9rem, 1.5vw, 1.35rem) var(--console-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.preview-transport:has(.mf-wave) #previewCurrent { grid-area: 2 / 1; }
+.preview-transport:has(.mf-wave) #previewDuration { grid-area: 2 / 3; text-align: right; }
+.transport-seek-row .mf-wave { grid-area: 1 / 1 / auto / -1; }
+.mf-wave:has(:focus-visible) { outline: 2px solid var(--console-amber, #ffbc61); outline-offset: 2px; }
+.mf-wave #previewSeek {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  touch-action: pan-y;
+}
+.mf-wave #previewSeek::-webkit-slider-thumb { width: 2px; }
+.mf-wave #previewSeek::-moz-range-thumb { width: 2px; }
+@media (max-width: 520px) {
+  .mf-steps-on .preview-transport:has(.mf-wave) { grid-template-columns: 1fr 1fr; row-gap: 5px; }
+  .preview-transport:has(.mf-wave) #previewDuration { grid-column: 2; }
+  .preview-transport:has(.mf-wave) .transport-buttons { grid-area: 3 / 1 / auto / -1; }
+  .mf-wave { height: 115px; }
+}

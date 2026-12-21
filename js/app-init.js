@@ -210,20 +210,6 @@ async function loadFile(file) {
     }
     state.file = file;
     state.original = decoded;
-    state.corrected = null;
-    state.master = null;
-    state.masterDirty = true;
-    state.masterRevision += 1;
-    state.exportOverride = false;
-    state.audit = null;
-    // A new file starts with none of the last one's measurements, the same as the first file loaded.
-    state.mixMetrics = null;
-    state.correctedMetrics = null;
-    state.finalMetrics = null;
-    state.storagePath = null;
-    state.stemBuffers = {};
-    state.stemPlans = {};
-    state.mixBase = null;
     resetResults();
     $('dropzone').classList.add('loaded');
     $('fileMeta').textContent = `${file.name} · ${formatDuration(decoded.duration)} · ${decoded.sampleRate / 1000} kHz · ${decoded.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
@@ -234,6 +220,7 @@ async function loadFile(file) {
     console.error(error);
     state.file = null;
     state.original = null;
+    resetResults();
     $('auditBtn').disabled = true;
     const detail = error?.message || 'Unknown audio error';
     $('dropzone').classList.remove('loaded');
@@ -243,8 +230,28 @@ async function loadFile(file) {
   }
 }
 
+// Both a replacement and a failed decode retire the previous song. A stale
+// master must never remain playable or exportable after the source is gone.
 function resetResults() {
-  ['auditPanel', 'stemPanel', 'masterPanel', 'verifyPanel'].forEach(hide);
+  state.corrected = null;
+  state.master = null;
+  state.masterDirty = true;
+  state.masterRevision += 1;
+  state.exportOverride = false;
+  state.audit = null;
+  state.mixMetrics = null;
+  state.correctedMetrics = null;
+  state.finalMetrics = null;
+  state.storagePath = null;
+  state.stemBuffers = {};
+  state.stemPlans = {};
+  state.mixBase = null;
+  state.masterPlan = null;
+  state.masterLevelMatched = null;
+  state.masterDelta = null;
+  state.masterChange = null;
+  state.masterConstraint = null;
+  ['auditPanel', 'stemPanel', 'masterPanel', 'verifyPanel', 'previewBox'].forEach(hide);
   // The step lines of the last file say nothing about this one: not its results, and not a step of its
   // that was still going when this file was loaded.
   for (const id of ['separationStatus', 'rebuildStatus', 'masterStatus']) setStatus(id, '', '');

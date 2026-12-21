@@ -1,10 +1,10 @@
-/* Master controls (js/app-master-controls.js): one hairline row per control, as in MixDoctor. */
+/* Horizontal rows for vocal tuning and the stacked (?steps=0) layout. */
 .mf-controls{margin-top:14px;padding:14px;border:1px solid var(--line-soft,var(--line));border-radius:12px;background:rgba(0,0,0,.28)}
 .mf-controls-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
 .mf-controls-head h3{margin:0;font-size:.95rem;letter-spacing:.09em;text-transform:uppercase}
 .mf-controls-head button{min-height:36px;padding:6px 14px;font-size:.66rem}
 .mf-controls-note{margin:8px 0 6px;color:var(--muted);font-size:.84rem;line-height:1.45}
-.mf-ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,190px) 9.5ch;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line-soft,var(--line));cursor:pointer}
+.mf-ctl{--p:50%;display:grid;grid-template-columns:minmax(0,1fr) minmax(96px,190px) 9.5ch;align-items:center;gap:10px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line-soft,var(--line));cursor:pointer}
 .mf-ctl:last-child{border-bottom:0}
 .mf-ctl>span{display:grid;gap:2px;min-width:0}
 .mf-ctl b{font-weight:500;font-size:.92rem}
@@ -12,7 +12,214 @@
 .mf-ctl output{text-align:right;font-size:.875rem;color:var(--gold,var(--copper));white-space:nowrap;font-variant-numeric:lining-nums tabular-nums}
 .mf-ctl-switch{grid-template-columns:minmax(0,1fr) auto}
 .mf-ctl-moved b::after{content:" · yours";color:var(--gold,var(--copper));font-size:.74rem;letter-spacing:.04em}
-.mf-ctl input[type=range]{width:100%;--p:50%}
+.mf-ctl input[type=range]{width:100%}
 .mf-ctl input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(90deg,#a3501f,#d68c50 var(--p),rgba(0,0,0,.55) var(--p))}
 .mf-ctl input[type=range]::-moz-range-track{background:linear-gradient(90deg,#a3501f,#d68c50 var(--p),rgba(0,0,0,.55) var(--p))}
 @media (max-width:480px){.mf-ctl{grid-template-columns:minmax(0,1fr) 8.5ch;gap:4px 10px}.mf-ctl input[type=range]{grid-column:1/-1;grid-row:2}.mf-ctl output{grid-column:2;grid-row:1}.mf-ctl-switch{grid-template-columns:minmax(0,1fr) auto}}
+
+/* The console keeps the actual range controls, values and keyboard handling.
+   Scope these rules to the Master step, as Vocals shares the base row styles. */
+.mf-steps-on #masterControls {
+  container: master-bank / inline-size;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  background: none;
+  border: solid var(--console-line, #3e3c3b);
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+.mf-steps-on #masterControls .mf-controls-head {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--console-line, #3e3c3b);
+}
+.mf-steps-on #masterControls h3 {
+  font: 700 clamp(1.2rem, 2vw, 1.875rem)/1.2 var(--font-body);
+  text-transform: none;
+  letter-spacing: -.03em;
+  color: inherit;
+}
+.mf-steps-on #masterControlsReset {
+  padding: 5px 0;
+  color: inherit;
+  font: 400 clamp(.82rem, 1.15vw, 1.05rem)/1.2 var(--font-body);
+  text-decoration: underline;
+  text-decoration-color: #cb9559;
+  text-underline-offset: 6px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  min-height: 40px;
+  width: auto;
+  opacity: 1;
+}
+.mf-steps-on #masterControlsReset:disabled {color: #bbb6b1; text-decoration-color: #79654e}
+.mf-steps-on #masterControlsReset:hover:enabled {color: var(--console-amber, #ffbc61)}
+.mf-steps-on #masterControls .mf-ctl-pick, .mf-steps-on #mfDynamics .mf-ctl-pick {
+  /* Available in the accessible description, with the picks also on hover. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  margin: 0;
+}
+.mf-steps-on #masterControls .mf-controls-rows {
+  --travel: clamp(110px, 17vh, 188px);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: clamp(10px, 1.6vh, 20px) 0 clamp(14px, 2.4vh, 28px);
+}
+.mf-steps-on #masterControls .mf-ctl {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr auto auto;
+  gap: 0;
+  padding: 0;
+  text-align: center;
+  overflow: hidden;
+  border: 0;
+  font-size: clamp(.875rem, 1.3vw, 1.25rem);
+}
+.mf-steps-on #masterControls .mf-ctl[data-key=loudness] {border-left: 1px solid var(--console-line, #3e3c3b)}
+.mf-steps-on #masterControls b {font: 650 1em/1.3 var(--font-body); letter-spacing: -.02em}
+.mf-steps-on #masterControls b span {display: block; font-weight: 400; font-size: .91em; letter-spacing: 0; text-wrap: balance}
+.mf-steps-on #masterControls output {
+  grid-area: auto;
+  text-align: center;
+  color: var(--console-amber, #ffbc61);
+  font: 500 clamp(.925rem, 1.45vw, 1.38rem)/1.3 var(--console-mono, monospace);
+}
+.mf-steps-on #masterControls .mf-ctl-moved b::after, .mf-steps-on #mfDynamics b::after {content: none}
+.mf-steps-on #masterControls .mf-ctl-moved b {color: var(--console-amber, #ffbc61)}
+.mf-steps-on #masterControls .mf-fader:has(:disabled), .mf-steps-on #mfDynamics input:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+
+/* Slider end points coincide with the metal cap's centre at each end of the rail. */
+.mf-steps-on #masterControls .mf-fader {
+  position: relative;
+  width: 16px;
+  height: var(--travel);
+  margin: 24px auto;
+  border-radius: 7px;
+  background:
+    linear-gradient(90deg, #773413, #ffab50 34%, #fff1b2 53%, #de7228 75%, #78391d)
+      bottom center / 8px var(--p) no-repeat,
+    linear-gradient(90deg, #080808, #111113 52%, #050505);
+  box-shadow: inset 0 0 0 1px #030303, 0 0 0 1px #373433;
+  cursor: ns-resize;
+}
+.mf-steps-on #masterControls .mf-fader::before {
+  content: "";
+  position: absolute;
+  right: calc(100% + 7px);
+  width: 12px;
+  inset-block: 0;
+  background:
+    repeating-linear-gradient(#f3e2cc 0 1.5px, transparent 1.5px 25%),
+    repeating-linear-gradient(#a6937d 0 1px, transparent 1px 5%) right / 7px 100% no-repeat;
+  box-shadow: 0 1.5px #f3e2cc;
+}
+.mf-steps-on #masterControls .mf-fader::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: var(--p);
+  transform: translate(-50%, 50%);
+  width: 44px;
+  height: 22px;
+  border: 1px solid #d6c7b2;
+  border-radius: 4px;
+  background:
+    linear-gradient(0deg, #a08d76 0 1px, #f9e8cf 1px 3px, #6f604e 3px 4px, transparent 4px),
+    linear-gradient(90deg, #cebaa1, #fff5e5 24%, #b9a791 46%, #3a2d20 48% 52%, #bba992 55%, #f5e7d4 78%, #fffbf1);
+  box-shadow: inset 0 2px #fff9ed, 0 3px 0 #090705, 0 4px 6px #000b;
+  pointer-events: none;
+}
+.mf-steps-on #masterControls .mf-fader:focus-within::after {
+  outline: 2px solid var(--console-amber, #ffbc61);
+  outline-offset: 3px;
+}
+.mf-steps-on #masterControls .mf-fader input {
+  /* Rotating the native input also works on Safari versions before vertical ranges. */
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  direction: ltr;
+  width: calc(var(--travel) + 22px);
+  height: 60px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: inherit;
+  touch-action: none;
+}
+.mf-steps-on #masterControls .mf-fader input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+}
+.mf-steps-on #masterControls .mf-fader input::-moz-range-thumb {width: 22px; height: 22px; border: none}
+
+.mf-steps-on #mfDynamics {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+}
+.mf-steps-on #mfDynamics b {font: 650 clamp(.97rem, 1.45vw, 1.3rem)/1.3 var(--font-body)}
+.mf-steps-on #mfDynamics input {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+  width: 56px;
+  height: 30px;
+  border-radius: 18px;
+  border: 1px solid #736b62;
+  background: linear-gradient(#09090a, #232225);
+  box-shadow: inset 0 1px 3px #0008;
+}
+.mf-steps-on #mfDynamics input::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, #ad9b84, #fff9ea, #dbceb9, #ad9984);
+  box-shadow: 0 0 0 1px #080708, 0 2px 4px #000a;
+}
+.mf-steps-on #mfDynamics input:checked {
+  border-color: var(--console-amber, #ffbc61);
+  background: linear-gradient(#3c1c08, #ac5311);
+}
+.mf-steps-on #mfDynamics input:checked::before {left: 28px}
+
+@container master-bank (max-width: 680px) {
+  .mf-steps-on #masterControls .mf-controls-rows {
+    --travel: clamp(94px, 13vh, 128px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 17px;
+  }
+  .mf-steps-on #masterControls .mf-ctl[data-key=loudness] {border: 0}
+  .mf-steps-on #masterControls .mf-fader {margin: 21px auto}
+  .mf-steps-on #masterControls .mf-ctl {font-size: clamp(.8rem, 3.6cqw, 1rem)}
+  .mf-steps-on #masterControls output {font-size: clamp(.77rem, 3.8cqw, 1rem)}
+}
+@media (forced-colors: active) {
+  .mf-steps-on #masterControls .mf-fader {border: 1px solid CanvasText}
+  .mf-steps-on #masterControls .mf-fader::after, .mf-steps-on #mfDynamics input::before {background: ButtonText}
+  .mf-steps-on #mfDynamics input:checked {border-color: Highlight}
+}
