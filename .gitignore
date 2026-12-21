@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 benchmarks/
+
+node_modules/
+dist/
+.env*.local

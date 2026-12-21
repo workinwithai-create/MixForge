@@ -21,4 +21,6 @@ jobs:
         with:
           node-version: 24
       - run: python -m py_compile runpod-separator/handler.py runpod-separator/benchmark.py
+      - run: npm ci
+      - run: npm run build
       - run: npm test
