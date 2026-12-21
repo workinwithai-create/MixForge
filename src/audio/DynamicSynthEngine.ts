@@ -1,3 +1,4 @@
+import { loadPiano, type StudioPatch } from './piano';
 import * as Tone from 'tone';
 import type { z } from 'zod';
 import { SynthPatchSchema } from './SynthPatchSchema.js';
@@ -18,12 +19,16 @@ export function limiter() {
   );
 }
 
-function graph(p: SynthPatchJSON, destination: Tone.Gain) {
+function graph(
+  p: SynthPatchJSON,
+  destination: Tone.Gain,
+  piano?: Awaited<ReturnType<typeof loadPiano>>,
+) {
   const { oscillator: o, fx, modulation: m, filter: f } = p;
   const spread = o.detuneSpread;
   const type = o.waveform.replace('fat', '') as 'triangle' | 'sine' | 'square' | 'sawtooth';
   const fat = o.waveform.startsWith('fat') && o.unisonCount > 1 && spread > 0;
-  const layers = fat ? 1 : o.unisonCount;
+  const layers = piano ? 0 : fat ? 1 : o.unisonCount;
   const voices = Array.from(
     { length: layers },
     (_, i) =>
@@ -65,6 +70,7 @@ function graph(p: SynthPatchJSON, destination: Tone.Gain) {
           time + p.envelope.attack + p.envelope.decay,
         );
       }
+      piano?.play(note, time, seconds, p, vibrato);
       voices.forEach((v) => v.triggerAttackRelease(hz, seconds, time, note.velocity));
     },
     tweak(next: SynthPatchJSON) {
@@ -76,6 +82,7 @@ function graph(p: SynthPatchJSON, destination: Tone.Gain) {
       p.envelope = next.envelope;
     },
     dispose() {
+      piano?.dispose();
       [...voices, vibrato, filter, drive, chorus, phaser, reverb, gain, guard, bus].forEach((node) =>
         node.dispose(),
       );
@@ -90,9 +97,19 @@ export class DynamicSynthEngine {
   private revision = 0;
   constructor(private destination: Tone.Gain) {}
 
-  async loadPatch(patch: SynthPatchJSON) {
+  async loadPatch(patch: StudioPatch, notes: Note[]) {
     const revision = ++this.revision;
-    const next = graph(SynthPatchSchema.parse(patch), this.destination);
+    const { instrument, ...raw } = patch;
+    const parsed = SynthPatchSchema.parse(raw);
+    const piano =
+      instrument === 'salamander'
+        ? await loadPiano(notes, parsed.oscillator.octaveShift, this.destination.context)
+        : undefined;
+    if (revision !== this.revision) {
+      piano?.dispose();
+      return;
+    }
+    const next = graph(parsed, this.destination, piano);
     try {
       await next.ready;
     } catch (e) {
@@ -112,7 +129,7 @@ export class DynamicSynthEngine {
       setTimeout(() => old.dispose(), 180);
     }
   }
-  tweak(patch: SynthPatchJSON) {
+  tweak({ instrument, ...patch }: StudioPatch) {
     this.active?.tweak(SynthPatchSchema.parse(patch));
   }
   scheduleMidi(notes: Note[], bpm: number) {

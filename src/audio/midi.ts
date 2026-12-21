@@ -106,3 +106,26 @@ export async function readMidi(file: File): Promise<Clip> {
   if (!(duration(clip) <= 600)) throw Error('Choose a shorter clip (10 minutes including tails).');
   return clip;
 }
+
+// Hum takes are single-tempo 4/4. Write the reviewed notes at the MIDI file's native PPQ.
+export function downloadMelody(clip: Clip) {
+  const midi = new Midi();
+  midi.header.setTempo(clip.bpm);
+  midi.header.timeSignatures = [{ ticks: 0, timeSignature: [4, 4] }];
+  midi.header.update();
+  const track = midi.addTrack();
+  track.name = clip.name;
+  const ticks = (beat: number) => Math.round(beat * midi.header.ppq);
+  for (const n of clip.notes)
+    track.addNote({
+      midi: n.pitch,
+      ticks: ticks(n.beat),
+      durationTicks: Math.max(1, ticks(n.beat + n.length) - ticks(n.beat)),
+      velocity: n.velocity,
+    });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([new Uint8Array(midi.toArray())], { type: 'audio/midi' }));
+  a.download = 'My-melody.mid';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}

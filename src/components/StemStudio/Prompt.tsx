@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Sparkles } from 'lucide-react';
 import { SynthPatchSchema } from '../../audio/SynthPatchSchema.js';
-import type { SynthPatchJSON } from '../../audio/DynamicSynthEngine';
+import type { StudioPatch } from '../../audio/piano';
 
 interface Speech {
   start(): void;
@@ -25,10 +25,10 @@ export function Prompt({
   onPatch,
   message,
 }: {
-  patch: SynthPatchJSON;
+  patch: StudioPatch;
   disabled: boolean;
   busy: (active: boolean) => void;
-  onPatch: (p: SynthPatchJSON) => void;
+  onPatch: (p: StudioPatch) => void;
   message: (s: string) => void;
 }) {
   const [text, setText] = useState('');
@@ -67,13 +67,14 @@ export function Prompt({
     busy(true);
     message('Designing your sound…');
     try {
+      const { instrument, ...settings } = patch;
       const response = await fetch('/api/generate-patch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: text,
           refinementMode: refine,
-          currentPatch: refine ? patch : undefined,
+          currentPatch: refine ? settings : undefined,
         }),
       });
       const json = await response.json();
@@ -81,7 +82,8 @@ export function Prompt({
         message(json.error || 'Could not generate that patch.');
         return;
       }
-      onPatch(SynthPatchSchema.parse(json));
+      const result = SynthPatchSchema.parse(json);
+      onPatch(refine && instrument ? { ...result, instrument } : result);
       setText('');
       setRefine(true);
     } catch {

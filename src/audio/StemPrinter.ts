@@ -1,11 +1,12 @@
+import type { StudioPatch } from './piano';
 import * as Tone from 'tone';
-import { DynamicSynthEngine, ceiling, type SynthPatchJSON } from './DynamicSynthEngine';
+import { DynamicSynthEngine, ceiling } from './DynamicSynthEngine';
 import { duration, type Clip } from './midi';
 
 export interface AudioStemTrack {
   id: string;
   name: string;
-  patchJson: SynthPatchJSON;
+  patchJson: StudioPatch;
   audioUrl: string;
   blob: Blob;
   duration: number;
@@ -60,7 +61,7 @@ export function encodeStereo(buffer: AudioBuffer) {
 }
 
 let rendering = false;
-export async function printStem(clip: Clip, patch: SynthPatchJSON): Promise<AudioStemTrack> {
+export async function printStem(clip: Clip, patch: StudioPatch): Promise<AudioStemTrack> {
   if (rendering) throw Error('A print is in progress.');
   const live = Tone.getContext();
   const frames = Math.round(duration(clip) * rate);
@@ -74,7 +75,7 @@ export async function printStem(clip: Clip, patch: SynthPatchJSON): Promise<Audi
         cleanup.push(() => bus.dispose());
         const engine = new DynamicSynthEngine(bus);
         cleanup.push(() => engine.dispose());
-        await engine.loadPatch(patch);
+        await engine.loadPatch(patch, clip.notes);
         engine.scheduleMidi(clip.notes, clip.bpm);
         context.transport.start(0);
       },

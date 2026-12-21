@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AudioLines,
+  Mic,
+  Download,
   ChevronLeft,
   FileUp,
   Headphones,
@@ -13,9 +15,10 @@ import {
   VolumeX,
   ArrowUpRight,
 } from 'lucide-react';
-import { demo, duration, readMidi, type Clip } from '../../audio/midi';
+import { HumPanel } from './HumPanel';
+import { demo, downloadMelody, duration, readMidi, type Clip } from '../../audio/midi';
 import { presets } from '../../audio/SynthPatchSchema.js';
-import type { SynthPatchJSON } from '../../audio/DynamicSynthEngine';
+import { grand, type StudioPatch } from '../../audio/piano';
 import { printStem, type AudioStemTrack, type SaveStem } from '../../audio/StemPrinter';
 import { StudioSession, audible } from '../../audio/StudioSession';
 import { PianoRoll, Slider, Track } from './Tracks';
@@ -23,9 +26,11 @@ import { Prompt } from './Prompt';
 import { openDesk } from './handoff';
 
 export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
+  const [hum, setHum] = useState(false);
+  const [previous, setPrevious] = useState<Clip | null>(null);
   const [clip, setClip] = useState(demo);
   const [tracks, setTracks] = useState<AudioStemTrack[]>([]);
-  const [patch, setPatch] = useState(presets[0]);
+  const [patch, setPatch] = useState<StudioPatch>(presets[0]);
   const [loop, setLoop] = useState(false);
   const [mute, setMute] = useState(false);
   const [state, setState] = useState<'ready' | 'starting' | 'playing' | 'printing' | 'loading'>('ready');
@@ -39,7 +44,7 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
   const file = useRef<HTMLInputElement>(null);
   const playing = state === 'playing',
     printing = state === 'printing';
-  const busy = swapping || generating || (!playing && state !== 'ready');
+  const busy = hum || swapping || generating || (!playing && state !== 'ready');
   const selected = audible(tracks);
   const canSend = selected.length >= 2 && selected.length <= 24;
   const seconds = duration(clip, false);
@@ -101,10 +106,10 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
       error(e);
     }
   }
-  async function choose(next: SynthPatchJSON) {
+  async function choose(next: StudioPatch) {
     setSwapping(true);
     try {
-      await session.current?.load(next);
+      await session.current?.load(next, clip);
       setPatch(next);
       setMute(false);
       report(next.name + ' is ready to audition.');
@@ -114,7 +119,7 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
       setSwapping(false);
     }
   }
-  function tweak(partial: Partial<SynthPatchJSON>) {
+  function tweak(partial: Partial<StudioPatch>) {
     const next = { ...patch, ...partial };
     setPatch(next);
     setMute(false);
@@ -125,6 +130,7 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
     setState('loading');
     try {
       const next = await readMidi(f);
+      setPrevious(null);
       setClip(next);
       report('Loaded ' + next.notes.length + ' notes from ' + next.name + '.');
     } catch (e) {
@@ -234,7 +240,63 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
               />
             </div>
           </div>
-          <PianoRoll clip={clip} />
+          {!hum && <PianoRoll clip={clip} />}
+          {hum ? (
+            <HumPanel
+              initialTempo={clip.bpm}
+              close={() => {
+                setHum(false);
+                report('Master MIDI unchanged.');
+              }}
+              accept={(next) => {
+                setPrevious(clip);
+                setClip(next);
+                setHum(false);
+                setMute(false);
+                report('Melody ready. Choose an instrument and tap Audition.');
+              }}
+            />
+          ) : (
+            <div className="row melodybar">
+              <button
+                disabled={busy || !!tracks.length}
+                onClick={() => {
+                  stop();
+                  setHum(true);
+                  setReset((n) => n + 1);
+                  report('Review your melody above.');
+                }}
+              >
+                <Mic />
+                Hum to MIDI
+              </button>
+              {previous ? (
+                <>
+                  <button disabled={busy} onClick={() => downloadMelody(clip)}>
+                    <Download />
+                    Save MIDI
+                  </button>
+                  <button
+                    disabled={busy || !!tracks.length}
+                    onClick={() => {
+                      stop();
+                      setClip(previous);
+                      setPrevious(null);
+                      report('Restored ' + previous.name + '.');
+                    }}
+                  >
+                    Restore clip
+                  </button>
+                </>
+              ) : (
+                <span>
+                  {tracks.length
+                    ? 'Master locked while stems are in the stack.'
+                    : 'Record a melody or import a solo take.'}
+                </span>
+              )}
+            </div>
+          )}
         </section>
         <section className="console">
           <div className="designer">
@@ -249,7 +311,7 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
               />
               <div className="row presets">
                 <span>Presets</span>
-                {presets.map((p) => (
+                {[grand, ...presets].map((p) => (
                   <button
                     key={p.name}
                     disabled={busy}
@@ -264,7 +326,7 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
             <div className="right">
               <div className="row between">
                 <h2>{patch.name}</h2>
-                <small>{patch.category}</small>
+                <small>{patch.instrument ? 'Sampled keys' : patch.category}</small>
               </div>
               <fieldset className="macros" disabled={busy}>
                 <Slider
@@ -396,6 +458,25 @@ export function StemStudio({ saveStem }: { saveStem?: SaveStem }) {
             : 'WAVs stay in this tab. Each print includes two extra bars for effects.'}{' '}
           Gemini receives the description and refinement patch. Dictation uses your browser’s speech
           service.
+          <div className="credit">
+            Piano samples from{' '}
+            <a
+              href="https://github.com/sfzinstruments/SalamanderGrandPiano"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Salamander Grand Piano v3
+            </a>{' '}
+            by Alexander Holm ·{' '}
+            <a
+              href="https://creativecommons.org/licenses/by/3.0/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              CC BY 3.0
+            </a>{' '}
+            · MP3 selections, pitch-shifted during playback.
+          </div>
         </footer>
       </main>
     </div>

@@ -1,5 +1,6 @@
+import type { StudioPatch } from './piano';
 import * as Tone from 'tone';
-import { DynamicSynthEngine, limiter, type SynthPatchJSON } from './DynamicSynthEngine';
+import { DynamicSynthEngine, limiter } from './DynamicSynthEngine';
 import { duration, type Clip } from './midi';
 import type { AudioStemTrack } from './StemPrinter';
 
@@ -29,7 +30,7 @@ export class StudioSession {
   }
   async start(
     clip: Clip,
-    patch: SynthPatchJSON,
+    patch: StudioPatch,
     tracks: AudioStemTrack[],
     mute: boolean,
     loop: boolean,
@@ -37,7 +38,7 @@ export class StudioSession {
   ) {
     await Tone.start();
     if (this.disposed) return;
-    await this.synth.loadPatch(patch);
+    await this.synth.loadPatch(patch, clip.notes);
     if (this.disposed) return;
     this.synth.scheduleMidi(clip.notes, clip.bpm);
     tracks.forEach((t) => {
@@ -65,11 +66,11 @@ export class StudioSession {
   get position() {
     return this.transport.seconds;
   }
-  tweak(p: SynthPatchJSON) {
+  tweak(p: StudioPatch) {
     this.synth.tweak(p);
   }
-  load(p: SynthPatchJSON) {
-    return this.synth.loadPatch(p);
+  load(p: StudioPatch, clip: Clip) {
+    return this.synth.loadPatch(p, clip.notes);
   }
   mix(tracks: AudioStemTrack[], mute: boolean) {
     const playing = audible(tracks);

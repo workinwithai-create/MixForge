@@ -8,6 +8,14 @@ for (const file of readdirSync('.')) {
     cpSync(file, 'dist/' + file, { recursive: true });
   }
 }
+// Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0). See the studio footer.
+mkdirSync('dist/piano');
+for (const velocity of [6, 12]) {
+  const folder = 'node_modules/@audio-samples/piano-mp3-velocity' + velocity + '/audio';
+  for (const name of readdirSync(folder).filter((n) => n.endsWith('.mp3'))) {
+    cpSync(folder + '/' + name, 'dist/piano/' + name.replace('#', 's'));
+  }
+}
 await build({
   entryPoints: ['src/studio.tsx'],
   bundle: true,
