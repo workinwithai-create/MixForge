@@ -134,7 +134,7 @@ function readFileBytes(file, onProgress) {
   });
 }
 
-function decodeAudioDataSafe(ctx, bytes) {
+function decodeAudioDataSafe(ctx, bytes, transfer = false) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (callback, value) => {
@@ -153,7 +153,7 @@ function decodeAudioDataSafe(ctx, bytes) {
     const success = (decoded) => finish(resolve, decoded);
     const failure = (error) => finish(reject, error instanceof Error ? error : new Error('Unsupported or damaged audio file.'));
     try {
-      const maybePromise = ctx.decodeAudioData(bytes.slice(0), success, failure);
+      const maybePromise = ctx.decodeAudioData(transfer ? bytes : bytes.slice(0), success, failure);
       if (maybePromise && typeof maybePromise.then === 'function') maybePromise.then(success, failure);
     } catch (error) {
       failure(error);
@@ -164,31 +164,50 @@ function decodeAudioDataSafe(ctx, bytes) {
 async function loadFile(file) {
   if (!file) return;
   const token = ++state.loadToken;
+  // iOS sometimes labels an audio file video/mp4. Respect known audio extensions.
+  const video = /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i.test(file.name) ||
+    (/^video\//i.test(file.type) && !/\.(wav|mp3|m4a|aac|aiff?|caf|flac|ogg)$/i.test(file.name));
   if (file.size === 0) {
     setStatus('auditStatus', 'This file is not downloaded to the phone yet. Download it in Files, then choose it again.', 'error');
     return;
   }
   if (file.size > 750 * 1024 * 1024) {
-    setStatus('auditStatus', 'This file is over 750 MB. Export a standard WAV or AIFF mix first.', 'error');
+    setStatus('auditStatus', video ? 'This video is over 750 MB. Trim it or choose an audio-only copy.' : 'This file is over 750 MB. Export a standard WAV or AIFF mix first.', 'error');
     return;
   }
 
   stopPreview();
-  setStatus('auditStatus', IS_IOS ? 'Reading audio from your iPhone…' : 'Reading audio file…', 'busy');
+  const current = () => token === state.loadToken;
+  const busy = message => { if (current()) setStatus('auditStatus', message, 'busy'); };
+  busy(video ? 'Extracting the soundtrack on this device…' : IS_IOS ? 'Reading audio from your iPhone…' : 'Reading audio file…');
   try {
-    const bytes = await readFileBytes(file, (percent) => {
-      if (token === state.loadToken) setStatus('auditStatus', `Reading audio… ${percent}%`, 'busy');
-    });
-    if (token !== state.loadToken) return;
+    let source = file;
+    if (video && /\.(mov|mp4|m4v)$/i.test(file.name)) {
+      try {
+        source = await mfCameraAudio(file, current);
+      } catch (error) {
+        // Let the browser try other layouts (e.g. fragmented MP4) directly.
+        if (error.noAudio) throw error;
+      }
+      if (!current()) return;
+    }
+    const bytes = await readFileBytes(source, percent => busy(`Reading audio… ${percent}%`));
+    if (!current()) return;
 
-    setStatus('auditStatus', 'Decoding audio…', 'busy');
-    // Decoding does not require the AudioContext to be playing. Waiting for
-    // resume() here can hang indefinitely after iOS returns from Files.
+    busy('Decoding audio…');
+    // Do not wait for playback permission after the iPhone picker closes.
     const ctx = await ensureAudioContext(false);
-    const decoded = await decodeAudioDataSafe(ctx, bytes);
-    if (token !== state.loadToken) return;
+    const decoded = await decodeAudioDataSafe(ctx, bytes, video);
+    if (!current()) return;
     if (!decoded.length || !decoded.numberOfChannels) throw new Error('The file contained no decodable audio.');
 
+    // Separation, checkout recovery and library saves all reuse state.file.
+    // Never hand them the camera original or the video's metadata.
+    if (video) {
+      const wav = await encodeWav(decoded, 24, percent => busy(`Preparing soundtrack… ${percent}%`));
+      if (!current()) return;
+      file = new File([wav], file.name.replace(/\.[^.]+$/, '') + '.wav', { type: 'audio/wav' });
+    }
     state.file = file;
     state.original = decoded;
     state.corrected = null;
@@ -209,7 +228,7 @@ async function loadFile(file) {
     $('dropzone').classList.add('loaded');
     $('fileMeta').textContent = `${file.name} · ${formatDuration(decoded.duration)} · ${decoded.sampleRate / 1000} kHz · ${decoded.numberOfChannels === 1 ? 'mono' : 'stereo'}`;
     $('auditBtn').disabled = false;
-    setStatus('auditStatus', 'Ready to audit.', 'ok');
+    setStatus('auditStatus', video ? 'Video soundtrack ready to mix.' : 'Ready to audit.', 'ok');
   } catch (error) {
     if (token !== state.loadToken) return;
     console.error(error);
@@ -217,7 +236,10 @@ async function loadFile(file) {
     state.original = null;
     $('auditBtn').disabled = true;
     const detail = error?.message || 'Unknown audio error';
-    setStatus('auditStatus', `Could not open this audio file: ${detail}`, 'error');
+    $('dropzone').classList.remove('loaded');
+    $('fileMeta').textContent = 'No file loaded';
+    const message = error?.noAudio ? detail : 'Could not read the soundtrack. Choose a video with audio, or try an M4A or WAV copy.';
+    setStatus('auditStatus', video ? message : `Could not open this audio file: ${detail}`, 'error');
   }
 }
 

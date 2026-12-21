@@ -69,8 +69,8 @@ function mfEnsureMobileHint() {
     return;
   }
   hint.textContent = MF_IS_IOS
-    ? 'On iPhone: open Files, tap and hold the song, choose Download Now if it is only in iCloud, then pick it here. WAV, AIFF, M4A, or MP3. Add to Home Screen: Share → Add to Home Screen.'
-    : 'On a phone: pick a local WAV, AIFF, M4A, or MP3. Cloud-only files will fail until they finish downloading.';
+    ? 'Choose Photo Library for a video or Files for a mix. If the song is in iCloud, hold it in Files and choose Download Now. To keep MixForge handy, tap Share → Add to Home Screen.'
+    : 'Pick a video or an audio file saved on your phone. Download cloud files first.';
 }
 
 function mfBuildOnboardSheet() {
@@ -94,14 +94,14 @@ function mfBuildOnboardSheet() {
       <p class="mobile-onboard-kicker">${purchased ? 'License returning' : (MF_IN_APP_BROWSER ? 'Open in Safari first' : 'First open on this phone')}</p>
       <h2 id="mobileOnboardTitle">${purchased ? 'Unlocking MixForge on this phone' : 'Load a mix, then hear a master'}</h2>
       <ol class="mobile-onboard-steps">
-        <li>Tap <strong>Choose a mix</strong>. On iPhone, use <strong>Download Now</strong> first if the file is only in iCloud.</li>
+        <li>Tap <strong>Choose a mix or video</strong>. Choose a video from Photo Library or a song from Files. Only the sound goes into your mix.</li>
         <li>Scan the stereo mix for free. Pick <strong>Quick Master</strong> for an Original vs Master A/B, or <strong>Forensic Fix</strong> when isolation is actually needed.</li>
         <li>${safariNote}</li>
         <li>After a master renders, tap <strong>Download release WAV</strong>, then <strong>Save release WAV to Files</strong>. Encoding is async, so iPhone drops a download that is not a fresh tap. The save button stays on screen.</li>
       </ol>
       <p class="mobile-onboard-note">MixForge measures change; it does not claim the mix sounds better. Vocal performance lives in AuraMix. Physical iPhone sign-off is still required before calling MixForge shipped.</p>
       <div class="mobile-onboard-actions">
-        <button type="button" class="primary" id="mobileOnboardStart">Choose a mix</button>
+        <button type="button" class="primary" id="mobileOnboardStart">Choose a mix or video</button>
         <button type="button" class="secondary" id="mobileOnboardLicense">Get MixForge license</button>
         <a class="secondary mobile-onboard-hub" href="${MF_HUB_PRICING}">Hub pricing</a>
         <button type="button" class="secondary" id="mobileOnboardDismiss">Got it</button>

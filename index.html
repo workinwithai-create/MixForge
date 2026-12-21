@@ -66,8 +66,8 @@
     <aside class="mobile-onboard" id="mobileOnboard" hidden aria-live="polite"></aside>
     <section class="panel" id="loadPanel">
       <div class="panel-title"><span>1</span><div><h2>Load your mix, or your stems</h2><p>One finished mix (WAV is best), or the stems from your DAW. Then press “Mix and master it for me”.</p></div></div>
-      <button class="dropzone" id="dropzone" type="button"><strong>Choose a mix or drop it here</strong><small id="fileMeta">No file loaded</small></button>
-      <input id="fileInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.aif,.aiff,.caf,.flac,.ogg" hidden>
+      <button class="dropzone" id="dropzone" type="button"><strong>Choose a mix or video</strong><small id="fileMeta">MixForge uses only the audio from a video</small></button>
+      <input id="fileInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.aif,.aiff,.caf,.flac,.ogg,video/*,.mov,.mp4,.m4v" hidden>
       <div class="stems-door" id="stemsDoor">
         <button class="secondary" id="stemFilesBtn" type="button">Or bring your stems from your DAW</button>
         <small>Pick two or more stems that all start at the top of the song, like Vocals, Drums, Bass, Guitars and Keys, or drop them all on the box above. MixForge sets levels, rides the vocal and masters. Nothing is uploaded or split.</small>
@@ -115,7 +115,8 @@
     </section>
     <footer><img class="pds-foot" src="/pipe-dreams-studio.webp" width="900" height="846" loading="lazy" alt="Pipe Dreams Studio, by MPJrecords">MixForge 2.10.0 · The scan and Quick Master are free; a license unlocks the download and the split. · © 2026 Workin' With AI</footer>
   </main>
-  <script src="/js/app-init.js?v=2.10.0" defer></script>
+  <script src="/js/app-video-audio.js?v=2.10.0-video1" defer></script>
+  <script src="/js/app-init.js?v=2.10.0-video1" defer></script>
   <script src="/js/app-metrics.js?v=2.10.0" defer></script>
   <script src="/js/app-listening-clip.js?v=2.10.0" defer></script>
   <script src="/js/app-audit-request.js?v=2.10.0" defer></script>
@@ -143,7 +144,7 @@
   <script src="/js/app-timeline-ui.js?v=2.10.0" defer></script>
   <script src="/js/app-targeted-repair.js?v=2.10.0" defer></script>
   <script src="/js/app-targeted-repair-guard.js?v=2.10.0" defer></script>
-  <script src="/js/app-mobile-onboard.js?v=2.10.0" defer></script>
+  <script src="/js/app-mobile-onboard.js?v=2.10.0-video1" defer></script>
   <script src="/js/app-musician-ux.js?v=2.10.0" defer></script>
   <script src="/js/app-hub-entitlement.js?v=2.10.0" defer></script>
   <script src="/js/app-one-click.js?v=2.10.0" defer></script>
