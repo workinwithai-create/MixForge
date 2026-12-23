@@ -63,10 +63,13 @@ function mfStepsResolve(wanted, reached, steps = MF_STEPS) {
     nav.append(button);
     panelOf(step).dataset.step = step.key;
   }
-  // Right under the header, so the switch is near the top of the page on a phone.
+  // The same switch sits in the desktop rail and the sticky phone header.
   const header = document.querySelector('header.hero');
-  if (header) header.after(nav); else panelOf(steps[0]).before(nav);
+  if (header) header.append(nav); else panelOf(steps[0]).before(nav);
   document.body.classList.add('mf-steps-on');
+  // The library and the stacked fallback still use the original studio skin.
+  const theme = document.getElementById('studioTheme');
+  if (theme) theme.disabled = true;
 
   let current = null;
   function tagCompanions() {
@@ -91,7 +94,12 @@ function mfStepsResolve(wanted, reached, steps = MF_STEPS) {
     const changed = next !== current;
     current = next;
     paint();
-    if (scroll && changed) nativeScroll.call(nav, { behavior: 'auto', block: 'start' });
+    if (scroll) {
+      // The rail stays put. Bring the relevant content into view, including the optional DAW desk.
+      const target = document.querySelector(`[data-step-with="${next}"]:not(.hidden)`)
+        || panelOf(steps.find(step => step.key === next));
+      nativeScroll.call(target, { behavior: 'auto', block: 'start' });
+    }
     return changed;
   }
 

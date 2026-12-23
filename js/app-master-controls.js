@@ -1,6 +1,6 @@
 'use strict';
 
-// Master controls: MixDoctor-style sliders on the Master step.
+// Master controls: the same native ranges drive the console and the stacked view.
 //
 // MixForge still decides the master plan from its measurements. This file reads that plan, puts each
 // slider where the plan put it, and lets the musician move it. A moved slider becomes an override that
@@ -163,15 +163,26 @@ function mfCtlRow(root, spec, step) {
   row.className = 'mf-ctl';
   row.dataset.key = spec.key;
   const text = document.createElement('span');
-  const name = document.createElement('b'); name.textContent = spec.label;
+  const name = document.createElement('b');
+  const split = spec.label.search(/ (?!\/)/); // Keep "Presence /" together.
+  const detail = document.createElement('span'); detail.textContent = spec.label.slice(split);
+  name.append(spec.label.slice(0, split), detail);
   const pick = document.createElement('small'); pick.className = 'mf-ctl-pick';
   text.append(name, pick);
   const input = document.createElement('input');
   input.type = 'range'; input.min = spec.min; input.max = spec.max; input.step = step; input.id = `mfCtl_${spec.key}`;
+  input.setAttribute('aria-label', spec.label);
+  pick.id = `${input.id}_pick`;
+  input.setAttribute('aria-describedby', pick.id);
   const out = document.createElement('output'); out.htmlFor = input.id;
   input.addEventListener('input', () => { mfCtlPaintRow(row, Number(input.value)); });
   input.addEventListener('change', () => mfCtlChanged(spec.key, Number(input.value)));
-  row.append(text, input, out);
+  if (document.body.classList.contains('mf-steps-on')) {
+    input.setAttribute('aria-orientation', 'vertical');
+    const rail = document.createElement('span'); rail.className = 'mf-fader';
+    rail.append(input);
+    row.append(text, rail, out);
+  } else row.append(text, input, out);
   root.append(row);
 }
 
@@ -181,20 +192,34 @@ function mfCtlPaintRow(row, value) {
   const picks = mfCtl.picks || {};
   if (key === 'dynamics') {
     input.checked = Boolean(value);
-    row.querySelector('.mf-ctl-pick').textContent = `MixForge: ${picks.reasons?.dynamics || 'decides from the mix'}`;
+    row.title = row.querySelector('.mf-ctl-pick').textContent = `MixForge: ${picks.reasons?.dynamics || 'decides from the mix'}`;
     row.classList.toggle('mf-ctl-moved', !value);
     return;
   }
   if (document.activeElement !== input || Number(input.value) !== value) input.value = String(value);
   const span = Number(input.max) - Number(input.min);
-  input.style.setProperty('--p', `${span ? ((value - Number(input.min)) / span) * 100 : 0}%`);
-  row.querySelector('output').textContent = mfCtlFormat(key, value);
+  // Automatic EQ can fall between two manual steps. Keep its precise position until a manual edit.
+  const ratio = span ? (value - Number(input.min)) / span : 0;
+  row.style.setProperty('--p', `${Math.max(0, Math.min(1, ratio)) * 100}%`);
+  const display = mfCtlFormat(key, value);
+  input.setAttribute('aria-valuetext', display);
+  row.querySelector('output').textContent = display;
   const pick = picks[key];
   const reason = picks.reasons?.[key];
-  row.querySelector('.mf-ctl-pick').textContent = Number.isFinite(pick)
+  row.title = row.querySelector('.mf-ctl-pick').textContent = Number.isFinite(pick)
     ? `MixForge: ${mfCtlFormat(key, pick)}${reason && reason !== 'left alone' ? ` · ${reason}` : reason ? ' · left alone' : ''}`
     : '';
   row.classList.toggle('mf-ctl-moved', Number.isFinite(pick) && Math.abs(value - pick) >= 0.026);
+}
+
+// EQ is applied at the start of a render, while limiting and verification read
+// the plan later. Hold its controls steady until the active route unlocks.
+function mfCtlSyncLock() {
+  const locked = Boolean($('renderMasterBtn')?.disabled || $('rebuildMasterBtn')?.disabled);
+  for (const input of document.querySelectorAll('#masterControls input, #mfCtl_dynamics, #targetLufs')) {
+    input.disabled = locked;
+  }
+  $('masterControlsReset').disabled = locked || !Object.keys(mfCtl.user).length;
 }
 
 function mfCtlRender() {
@@ -207,6 +232,8 @@ function mfCtlRender() {
     root.className = 'mf-controls';
     const head = document.createElement('div'); head.className = 'mf-controls-head';
     const title = document.createElement('h3'); title.textContent = 'Your controls';
+    title.id = 'masterControlsTitle';
+    root.setAttribute('aria-labelledby', title.id);
     const reset = document.createElement('button');
     reset.type = 'button'; reset.id = 'masterControlsReset'; reset.className = 'secondary'; reset.textContent = "Back to MixForge's picks";
     reset.addEventListener('click', () => {
@@ -217,25 +244,46 @@ function mfCtlRender() {
     });
     head.append(title, reset);
     const note = document.createElement('p'); note.className = 'mf-controls-note';
+    note.id = 'masterControlsNote';
+    root.setAttribute('aria-describedby', note.id);
     note.textContent = 'Each control starts where MixForge put it for this mix. Move one and it becomes your call; the master is then rendered and measured again before it can be exported.';
     const rows = document.createElement('div'); rows.className = 'mf-controls-rows';
-    mfCtlRow(rows, MF_CTL_LOUDNESS, MF_CTL_LOUDNESS.step);
     for (const band of MF_CTL_BANDS) mfCtlRow(rows, band, 0.5);
+    mfCtlRow(rows, MF_CTL_LOUDNESS, MF_CTL_LOUDNESS.step);
+    mfCtlRow(rows, MF_CTL_CEILING, MF_CTL_CEILING.step);
     const sw = document.createElement('label'); sw.className = 'mf-ctl mf-ctl-switch'; sw.dataset.key = 'dynamics';
+    sw.id = 'mfDynamics';
     const swText = document.createElement('span');
     const swName = document.createElement('b'); swName.textContent = 'Dynamics control';
     const swPick = document.createElement('small'); swPick.className = 'mf-ctl-pick';
     swText.append(swName, swPick);
     const box = document.createElement('input'); box.type = 'checkbox'; box.id = 'mfCtl_dynamics';
+    box.setAttribute('aria-label', swName.textContent);
+    swPick.id = 'mfCtl_dynamics_pick';
+    box.setAttribute('aria-describedby', swPick.id);
     box.addEventListener('change', () => mfCtlChanged('dynamics', box.checked));
     sw.append(swText, box);
-    rows.append(sw);
-    mfCtlRow(rows, MF_CTL_CEILING, MF_CTL_CEILING.step);
+    const actions = $('renderMasterBtn')?.closest('.actions');
     root.append(head, note, rows);
-    chain.before(root);
+    if (actions && document.body.classList.contains('mf-steps-on')) {
+      actions.before(root);
+      actions.prepend(sw);
+      if ($('masterDetails')) chain.after(note);
+    } else {
+      rows.append(sw);
+      chain.before(root);
+    }
+    mfCtl.lockObserver = new MutationObserver(mfCtlSyncLock);
   }
-  for (const row of root.querySelectorAll('.mf-ctl')) mfCtlPaintRow(row, mfCtlValue(row.dataset.key));
-  $('masterControlsReset').disabled = !Object.keys(mfCtlUser()).length;
+  for (const row of document.querySelectorAll('#masterControls .mf-ctl, #mfDynamics')) {
+    mfCtlPaintRow(row, mfCtlValue(row.dataset.key));
+  }
+  // The stem desk can be mounted after the first master. Re-observing the
+  // same button with this observer updates its options without duplicating it.
+  for (const button of [$('renderMasterBtn'), $('rebuildMasterBtn')]) {
+    if (button) mfCtl.lockObserver.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+  }
+  mfCtlSyncLock();
 }
 
 // The loudness menu on the Load step is MixForge's pick; choosing there clears a loudness override.

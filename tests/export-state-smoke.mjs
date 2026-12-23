@@ -13,6 +13,13 @@ const exportButton = {
     if (type === 'click') this.handler = handler;
   },
 };
+const saveButton = { ...exportButton, hidden: true, dataset: {} };
+const bitDepth = {
+  value: '24',
+  addEventListener(type, handler) {
+    if (type === 'change') this.handler = handler;
+  },
+};
 const override = {
   checked: false,
   addEventListener(type, handler) {
@@ -72,7 +79,8 @@ const context = vm.createContext({
     if (id === 'exportOverride') return override;
     if (id === 'exportSafety') return { classList: { add() {}, remove() {} } };
     if (id === 'exportSafetyMsg') return { textContent: '' };
-    if (id === 'bitDepth') return { value: '24' };
+    if (id === 'bitDepth') return bitDepth;
+    if (id === 'exportSaveBtn') return saveButton;
     return { value: '24', textContent: '', className: '' };
   },
   URL: {
@@ -86,7 +94,8 @@ const context = vm.createContext({
     createElement: () => ({ click() { downloads.push('clicked'); }, remove() {} }),
     body: { append() {} },
   },
-  setTimeout,
+  setTimeout: fn => fn(), // URL cleanup need not hold the smoke test open for a minute.
+  resetResults() {},
   MixForgeHub: entitledHub(),
   location: {
     hostname: 'mixforge.workinwithai.com',
@@ -177,5 +186,99 @@ delete context.MixForgeHub;
 await exportButton.handler();
 assert.equal(statuses.at(-1).kind, 'error');
 assert.match(statuses.at(-1).message, /license/i);
+
+// iPhone encoding and the actual download run on two different taps.
+context.MixForgeHub = entitledHub();
+context.navigator = { userAgent: 'iPhone' };
+context.window = {};
+context.state.masterRevision = 1;
+const stage = async () => {
+  await exportButton.handler();
+  assert.equal(saveButton.hidden, false);
+  assert.ok(context.MixForgePendingExport?.blob);
+};
+const assertCleared = () => {
+  assert.equal(saveButton.hidden, true);
+  assert.equal(saveButton.dataset.filename, undefined);
+  assert.equal(context.MixForgePendingExport, null);
+};
+await stage();
+assert.equal(saveButton.dataset.filename, 'demo-mix-mixforge-release-24bit.wav');
+const readyBlob = context.MixForgePendingExport.blob;
+await saveButton.handler();
+assert.equal(downloads.at(-2), readyBlob);
+const count = downloads.length;
+
+// Fader change, rerender (even with the same length), and a new song.
+context.state.masterDirty = true;
+context.syncExportUi();
+assertCleared();
+context.state.masterDirty = false;
+await stage();
+context.state.masterRevision++;
+context.syncExportUi();
+assertCleared();
+await stage();
+context.state.master = { ...cleanMaster };
+await saveButton.handler(); // even without a UI refresh, a stale tap is refused
+assertCleared();
+await stage();
+context.state.file = { name: 'next.wav' };
+context.resetResults();
+assertCleared();
+await stage();
+bitDepth.value = '16';
+bitDepth.handler();
+assertCleared();
+
+// Licensing and the safety override are both rechecked on the second tap.
+await stage();
+context.MixForgeHub = unpaidHub();
+await saveButton.handler();
+assertCleared();
+assert.match(statuses.at(-1).message, /license/i);
+context.MixForgeHub = entitledHub();
+context.state.masterConstraint.truePeakDb = 0;
+override.handler({ target: { checked: true } });
+await stage();
+assert.equal(context.MixForgePendingExport.verified, false);
+override.handler({ target: { checked: false } });
+assertCleared();
+context.state.masterConstraint.truePeakDb = -1.05;
+
+// A late result must never replace a newer staged release or trigger a download.
+const originalEncoder = context.encodeWav;
+let finish;
+context.encodeWav = () => new Promise(resolve => { finish = resolve; });
+const late = exportButton.handler();
+context.state.file = { name: 'final.wav' };
+context.resetResults();
+context.encodeWav = originalEncoder;
+await stage();
+assert.equal(saveButton.dataset.filename, 'final-mixforge-release-16bit.wav');
+const pending = context.MixForgePendingExport;
+finish(readyBlob);
+await late;
+assert.equal(context.MixForgePendingExport, pending);
+assert.equal(downloads.length, count);
+
+// Cancelling a share must not cause a download. A stale rejected share must
+// not start a fallback download or overwrite the new file's status either.
+context.File = File;
+context.navigator.canShare = () => true;
+context.navigator.share = async () => { throw Object.assign(new Error('Cancel'), { name: 'AbortError' }); };
+await saveButton.handler();
+assert.match(statuses.at(-1).message, /Save cancelled/);
+assert.equal(context.MixForgePendingExport, pending);
+let rejectShare;
+context.navigator.share = () => new Promise((_, reject) => { rejectShare = reject; });
+const sharing = saveButton.handler();
+context.resetResults();
+await stage();
+const nextStatus = statuses.at(-1);
+rejectShare(new Error('Share no longer available'));
+await sharing;
+assert.equal(statuses.at(-1), nextStatus);
+assert.equal(downloads.length, count);
 
 console.log('MixForge export-state smoke tests passed');

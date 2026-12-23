@@ -136,7 +136,9 @@ async function requestAIOnce(payload, options) {
   try {
     const response = await options.fetch('/api/analyze', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: globalThis.MixForgeConsolePreviewAuth
+        ? globalThis.MixForgeConsolePreviewAuth.headers({ 'Content-Type': 'application/json' })
+        : { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });

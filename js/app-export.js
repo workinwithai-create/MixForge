@@ -35,6 +35,7 @@ function evaluateExportGate(snapshot) {
 
 function syncExportUi(snapshot = state) {
   const gate = evaluateExportGate(snapshot);
+  if (mfActiveExport && (!gate.allow || !mfExportMatches(mfActiveExport, snapshot))) mfClearExport();
   const button = $('exportBtn');
   const box = $('exportSafety');
   const msg = $('exportSafetyMsg');
@@ -88,7 +89,54 @@ async function encodeWav(buffer, bitDepth, onProgress) {
   return new Blob([arrayBuffer], { type: 'audio/wav' });
 }
 
+// A WAV awaiting a fresh iPhone tap belongs to exactly one render. The same check
+// protects a slow encode while the musician changes files or renders another pass.
+let mfActiveExport = null;
+const mfExportDepth = () => Number($('bitDepth').value) === 16 ? 16 : 24;
+function mfExportMatches(job, snapshot = state) {
+  return job === mfActiveExport && job.master === snapshot.master && job.file === snapshot.file
+    && job.revision === snapshot.masterRevision && job.bitDepth === mfExportDepth();
+}
+
+function mfClearExport() {
+  if (!mfActiveExport) return;
+  mfActiveExport = null;
+  globalThis.MixForgePendingExport = null;
+  if (exportSaveBtn) {
+    exportSaveBtn.hidden = true;
+    delete exportSaveBtn.dataset.filename;
+  }
+  $('exportBtn').disabled = !state.master || state.masterDirty;
+  setStatus('exportStatus', '');
+}
+
+function mfCanDeliver(job) {
+  if (job !== mfActiveExport) return false;
+  const gate = evaluateExportGate(state);
+  if (!mfExportMatches(job) || !gate.allow) {
+    mfClearExport();
+    setStatus('exportStatus', gate.message || 'The release changed. Encode the WAV again.', 'warn');
+    return false;
+  }
+  if (!globalThis.MixForgeHub?.requireEntitlement?.('export')?.ok) {
+    mfClearExport();
+    setStatus('exportStatus', 'Check your MixForge license, then download the WAV again.', 'error');
+    return false;
+  }
+  return true;
+}
+
+$('bitDepth')?.addEventListener?.('change', mfClearExport);
+if (typeof resetResults === 'function') {
+  const resetBeforeExport = resetResults;
+  resetResults = function resetWithExport(...args) {
+    mfClearExport();
+    return resetBeforeExport(...args);
+  };
+}
+
 $('exportBtn').addEventListener('click', async () => {
+  mfClearExport();
   const gate = evaluateExportGate(state);
   if (!gate.allow) {
     setStatus('exportStatus', gate.message, 'error');
@@ -117,24 +165,34 @@ $('exportBtn').addEventListener('click', async () => {
     }
     return;
   }
+  const { file, master, masterRevision: revision } = state;
+  const bitDepth = mfExportDepth();
+  const job = { file, master, revision, bitDepth };
+  mfActiveExport = job;
   $('exportBtn').disabled = true;
   setStatus('exportStatus', 'Encoding release WAV…', 'busy');
   try {
-    const bitDepth = Number($('bitDepth').value) === 16 ? 16 : 24;
-    const blob = await encodeWav(state.master, bitDepth, (percent) => setStatus('exportStatus', `Encoding ${bitDepth}-bit WAV… ${percent}%`, 'busy'));
-    const base = (state.file?.name || 'mix').replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_');
+    const blob = await encodeWav(master, bitDepth, (percent) => {
+      if (mfExportMatches(job)) setStatus('exportStatus', `Encoding ${bitDepth}-bit WAV… ${percent}%`, 'busy');
+    });
+    if (!mfCanDeliver(job)) return;
+    const base = (file?.name || 'mix').replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_');
     const filename = `${base}-mixforge-release-${bitDepth}bit.wav`;
     if (mfNeedsSaveGesture()) {
-      mfStagePhoneExport(blob, filename, gate);
+      mfStagePhoneExport(blob, filename, gate, job);
       return;
     }
-    await mfDeliverWav(blob, filename);
-    setStatus('exportStatus', gate.verified ? 'Verified release WAV exported.' : 'Release WAV exported. Hard checks did not all pass.', gate.verified ? 'ok' : 'warn');
+    await mfDeliverWav(blob, filename, job);
+    if (mfExportMatches(job)) setStatus('exportStatus', gate.verified ? 'Verified release WAV exported.' : 'Release WAV exported. Hard checks did not all pass.', gate.verified ? 'ok' : 'warn');
   } catch (error) {
+    if (!mfExportMatches(job)) return;
     console.error(error);
     setStatus('exportStatus', `Export failed: ${error.message}`, 'error');
   } finally {
-    $('exportBtn').disabled = false;
+    if (job === mfActiveExport) {
+      $('exportBtn').disabled = !state.master || state.masterDirty;
+      if (!globalThis.MixForgePendingExport) mfActiveExport = null;
+    }
   }
 });
 
@@ -149,7 +207,7 @@ function mfNeedsSaveGesture() {
   }
 }
 
-function mfStagePhoneExport(blob, filename, gate) {
+function mfStagePhoneExport(blob, filename, gate, job) {
   const save = $('exportSaveBtn');
   if (save) {
     save.hidden = false;
@@ -157,12 +215,12 @@ function mfStagePhoneExport(blob, filename, gate) {
     save.dataset.filename = filename;
     save.textContent = 'Save release WAV to Files';
   }
-  globalThis.MixForgePendingExport = { blob, filename, verified: Boolean(gate.verified) };
+  globalThis.MixForgePendingExport = { blob, filename, verified: Boolean(gate.verified), job };
   const note = gate.verified ? 'Verified WAV is ready.' : 'WAV is ready. Hard checks did not all pass.';
   setStatus('exportStatus', `${note} Tap Save release WAV to Files — iPhone drops the download if it is not a fresh tap after encoding.`, 'warn');
 }
 
-async function mfDeliverWav(blob, filename) {
+async function mfDeliverWav(blob, filename, job) {
   try {
     if (typeof File === 'function' && typeof navigator !== 'undefined' && navigator.canShare) {
       const file = new File([blob], filename, { type: 'audio/wav' });
@@ -171,7 +229,11 @@ async function mfDeliverWav(blob, filename) {
         return 'share';
       }
     }
-  } catch (_) {}
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    // A rejected share may settle after the user has switched to a different song.
+    if (!mfCanDeliver(job)) return;
+  }
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -191,18 +253,21 @@ if (exportSaveBtn && exportSaveBtn.addEventListener) {
       setStatus('exportStatus', 'Encode the release WAV first, then save it.', 'error');
       return;
     }
+    if (!mfCanDeliver(pending.job)) return;
     exportSaveBtn.disabled = true;
     try {
-      const mode = await mfDeliverWav(pending.blob, pending.filename);
+      const mode = await mfDeliverWav(pending.blob, pending.filename, pending.job);
+      if (!mfExportMatches(pending.job)) return;
       setStatus('exportStatus', mode === 'share' ? 'Share sheet opened. Save the WAV to Files.' : 'Release WAV download started.', pending.verified ? 'ok' : 'warn');
     } catch (error) {
+      if (!mfExportMatches(pending.job)) return;
       if (error && error.name === 'AbortError') {
         setStatus('exportStatus', 'Save cancelled. The WAV is still ready.', 'warn');
       } else {
         setStatus('exportStatus', `Save failed: ${error.message}`, 'error');
       }
     } finally {
-      exportSaveBtn.disabled = false;
+      if (pending === globalThis.MixForgePendingExport) exportSaveBtn.disabled = false;
     }
   });
 }

@@ -205,6 +205,7 @@ function currentPreviewBuffer() {
 }
 
 function stopPreview() {
+  if ($('previewSeek') && typeof stopTransport === 'function') return stopTransport();
   if (state.source) { try { state.source.stop(); } catch (_) {} try { state.source.disconnect(); } catch (_) {} state.source = null; }
   if (state.meterFrame) cancelAnimationFrame(state.meterFrame);
   state.meterFrame = null;
@@ -236,4 +237,7 @@ async function playPreview() {
 }
 
 $('playBtn').addEventListener('click', playPreview);
-document.addEventListener('change', (event) => { if (event.target.matches('input[name="preview"]')) stopPreview(); });
+document.addEventListener('change', (event) => {
+  // The seekable transport owns A/B switches when installed.
+  if (event.target.matches('input[name="preview"]') && !$('previewSeek')) stopPreview();
+});

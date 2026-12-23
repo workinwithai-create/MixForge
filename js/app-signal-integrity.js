@@ -4,7 +4,7 @@
 // Keeps corrective work reconstruction-safe while making playback and the
 // actual original-to-master change independently verifiable on iPhone.
 
-const mfSignalPreviewUrls = new WeakMap();
+const mfSignalPreviewBlobs = new WeakMap();
 let mfNativePreviewToken = 0;
 
 async function mfResumeContextWithTimeout(ctx) {
@@ -170,36 +170,40 @@ renderVerification = function renderSignalVerification(metrics, plan) {
   root.append(row);
 };
 
-async function mfPreviewUrl(buffer) {
-  if (!buffer) throw new Error('No rendered preview is available.');
-  const cached = mfSignalPreviewUrls.get(buffer);
-  if (cached) return cached;
-  const blob = await encodeWav(buffer, 16);
-  const url = URL.createObjectURL(blob);
-  mfSignalPreviewUrls.set(buffer, url);
-  return url;
+// Rendering and selecting the matched radio can request the same WAV in the
+// same turn. Share the pending encode, and only give the active player a URL.
+function mfPreviewBlob(buffer) {
+  if (!mfSignalPreviewBlobs.has(buffer)) {
+    const encoding = encodeWav(buffer, 16).catch(error => {
+      mfSignalPreviewBlobs.delete(buffer);
+      throw error;
+    });
+    mfSignalPreviewBlobs.set(buffer, encoding);
+  }
+  return mfSignalPreviewBlobs.get(buffer);
 }
 
 async function mfPrepareNativePreview() {
   if (!IS_IOS) return;
   const player = $('mfNativePreview');
   const status = $('mfNativePreviewStatus');
-  if (!player || !status) return;
+  if (!player || !status || !state.master || $('previewBox').classList.contains('hidden')) return;
   const buffer = currentPreviewBuffer();
   if (!buffer) return;
   const token = ++mfNativePreviewToken;
   status.textContent = 'Preparing native iPhone preview…';
   try {
-    const url = await mfPreviewUrl(buffer);
-    if (token !== mfNativePreviewToken) return;
+    const blob = await mfPreviewBlob(buffer);
+    if (token !== mfNativePreviewToken || currentPreviewBuffer() !== buffer) return;
     const position = player.currentTime || 0;
-    player.src = url;
+    if (player.src) URL.revokeObjectURL(player.src);
+    player.src = URL.createObjectURL(blob);
     player.load();
     try { player.currentTime = Math.min(position, Math.max(0, buffer.duration - 0.01)); } catch (_) {}
     const selected = document.querySelector('input[name="preview"]:checked')?.value || 'master';
     status.textContent = `${selected === 'difference' ? 'Changes only · boosted monitor' : `${selected} preview`} ready in the native iPhone player.`;
   } catch (error) {
-    status.textContent = `Native preview failed: ${error.message}`;
+    if (token === mfNativePreviewToken) status.textContent = `Native preview failed: ${error.message}`;
   }
 }
 
@@ -217,6 +221,19 @@ function mfInstallSignalIntegrityUI() {
     box.className = 'native-preview';
     box.innerHTML = '<strong>Native iPhone preview</strong><audio id="mfNativePreview" controls playsinline preload="metadata"></audio><small id="mfNativePreviewStatus">Rendered audio will appear here after mastering.</small>';
     preview.append(box);
+    const player = $('mfNativePreview');
+    player.addEventListener('play', () => {
+      if (state.source) stopTransport();
+    });
+    new MutationObserver(() => {
+      if (!preview.classList.contains('hidden')) return;
+      ++mfNativePreviewToken;
+      player.pause();
+      if (player.src) URL.revokeObjectURL(player.src);
+      player.removeAttribute('src');
+      player.load();
+      $('mfNativePreviewStatus').textContent = 'Rendered audio will appear here after mastering.';
+    }).observe(preview, { attributes: true, attributeFilter: ['class'] });
   }
 
   document.addEventListener('change', (event) => {

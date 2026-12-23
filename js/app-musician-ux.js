@@ -327,7 +327,7 @@ function mfSetPipeline(path) {
 }
 
 function mfUpdateMasterCopy() {
-  const copy = document.querySelector('#masterPanel .panel-title p');
+  const copy = document.querySelector('#masterDetails .master-description, #masterPanel .panel-title p');
   if (!copy) return;
   const hasReference = Boolean(forensicState?.references?.length);
   copy.textContent = hasReference
@@ -340,12 +340,15 @@ function mfHideStemUi() {
   if ($('stemConsent')) $('stemConsent').classList.add('hidden');
 }
 
+// Both path buttons live in Diagnose. The status in Load is offscreen here.
+function mfShowPathGate(path, reason) {
+  setStatus('separationStatus', `${path} needs Hub access (${reason}).`, 'error');
+  $('separationStatus')?.scrollIntoView({ block: 'center' });
+}
+
 async function mfStartQuickMaster() {
   const gate = MixForgeHub.requireEntitlement('quickMaster');
-  if (!gate.ok) {
-    setStatus('auditStatus', `Quick Master needs Hub access (${gate.reason}).`, 'error');
-    return;
-  }
+  if (!gate.ok) return mfShowPathGate('Quick Master', gate.reason);
   const sameFile = mfFileGuard('this one was being mastered');
   state.mixforgePath = 'quick';
   mfSetPipeline('quick');
@@ -378,7 +381,7 @@ async function mfStartQuickMaster() {
     reveal('verifyPanel');
     mfSelectAbPreview('matched');
     mfRenderWhatChanged();
-    setStatus('masterStatus', 'Quick Master ready — A/B Original vs Master below.', 'ok');
+    setStatus('masterStatus', 'Quick Master ready — A/B Original vs Master.', 'ok');
     setStatus('auditStatus', 'Quick Master complete. Press B to flip A/B while listening.', 'ok');
     $('previewBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (error) {
@@ -415,10 +418,8 @@ function mfArmForensicPath() {
 
 function mfStartForensicPath() {
   const gate = MixForgeHub.requireEntitlement('forensicStems');
-  if (!gate.ok) {
-    setStatus('auditStatus', `Forensic Fix needs Hub access (${gate.reason}).`, 'error');
-    return;
-  }
+  if (!gate.ok) return mfShowPathGate('Forensic Fix', gate.reason);
+  setStatus('separationStatus', '');
   const normalized = mfArmForensicPath();
   mfRenderStemConsent(state.audit);
   reveal('separateActions');
@@ -560,8 +561,9 @@ function mfDownloadReadinessReport() {
 function mfInstallMusicianKeyboard() {
   document.addEventListener('keydown', (event) => {
     const tag = (event.target?.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
-    if ($('previewBox')?.classList.contains('hidden')) return;
+    if ((tag === 'input' && event.target.id !== 'previewSeek') || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return;
+    if (!state.master || $('previewBox')?.classList.contains('hidden')) return;
+    if (event.code === 'Space' && /^(button|summary|a)$/.test(tag)) return;
     if (event.code === 'KeyB' && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       mfToggleAbPreview();

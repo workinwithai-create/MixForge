@@ -77,14 +77,14 @@ A song lives in the shared WorkinWithAI song library with its mix, stems and mas
 
 ## Testing a preview while signed in
 
-Sign-in is a cookie on `.workinwithai.com`. A Vercel preview address ends in `vercel.app`, so the browser never sends that cookie from it and the Hub does not accept it as a place to return to. That is why Sign in on a `vercel.app` preview lands on the live site: such a preview can only test the free, signed-out parts.
+Sign-in is normally a cookie on `.workinwithai.com`. Vercel preview hosts cannot receive that cookie. The exact PR #55 console alias (`https://mix-forge-git-feature-mixforge-console-release-forge.vercel.app`) has a coordinated Hub access-token return instead. It accepts only the approved origin and console/library paths, validates a tab-bound random state, removes the fragment before other scripts, and keeps only the expiring access token in session storage; no refresh token is transferred. The Hub verifies the bearer and current entitlement before export/stems or paid backend tokens are available. Other branch aliases remain signed-out by design. An expired session requires another sign-in; checkout is explicit after return. **Both coordinated patches must be reviewed together before enabling this path; do not allowlist an untrusted or reassigned preview.**
 
 To test a branch signed in, serve it from an address on the same domain. `mix.workinwithai.com` is already attached to the Vercel project and already allowed everywhere the live address is (Hub sign-in return, entitlements, product token, checkout, song library, and the `separate-stem` and `stem-library` functions), so nothing needs redeploying:
 
 1. DNS for `workinwithai.com`: a `CNAME` record for `mix` pointing to `cname.vercel-dns.com` (once).
 2. Vercel → mix-forge → Settings → Domains → `mix.workinwithai.com` → Edit → set **Git Branch** to the branch under test.
 
-Open `https://mix.workinwithai.com`, sign in, and you stay on that address. Every sign-in link in the app returns to the address it was opened from when that address is on `workinwithai.com`, and to the live site otherwise. The version in the page header tells you which build you are looking at. The address is public once it has a DNS record (Vercel's own login only guards `vercel.app` previews), and whatever branch it points at runs with the signed-in member's session, so point it only at branches you trust.
+Open `https://mix.workinwithai.com`, sign in, and you stay on that address. Every sign-in link returns to a same-domain address or the exact approved console preview; other Vercel branch aliases fall back to live. The version in the page header tells you which build you are looking at. The address is public once it has a DNS record (Vercel's own login only guards `vercel.app` previews), and whatever branch it points at runs with the signed-in member's session, so point it only at branches you trust.
 
 ## Competitor benchmarking
 
@@ -148,3 +148,6 @@ Criteria for calling MixForge shipped (all must be true):
 **Not shipped.** Next production-ready milestone remains human: fill `docs/iphone-signoff.md` on a physical iPhone (Safari, Files Download Now, free scan, licensed WAV download, Add to Home Screen). Automated smokes cannot close that row.
 
 Do not invent additional gating criteria. When the iPhone checklist is signed off, remove the Partial row and the “Not shipped” language permanently.
+
+### PR #55 temporary hosted sign-in QA
+The exact console alias is connected to the immutable Hub QA deployment at https://workinwithai-n2uzbu4tt-release-forge.vercel.app (Hub qa-mixforge-auth). The preview-only read-only proxy forwards entitlement and Mix product-token GETs to that deployment using a sensitive branch-only, deployment-scoped Vercel share credential; it never forwards browser cookies or payment requests. Checkout is disabled during this sign-in QA. Production routes remain unchanged. The credential expires after 23 hours and must be renewed for further testing; remove it and the pinned deployment adapter before general release.

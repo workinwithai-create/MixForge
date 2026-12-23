@@ -14,15 +14,20 @@
     const url = typeof input === 'string' || input instanceof URL
       ? String(input)
       : String(input?.url || '');
-    return PROTECTED_PATHS.some((path) => url.includes(path));
+    try {
+      const target = new URL(url, window.location.href);
+      return target.origin === 'https://xbzypzgnwgrmmvtrmdzl.supabase.co' &&
+        PROTECTED_PATHS.includes(target.pathname);
+    } catch (_) { return false; }
   }
 
   async function refreshToken() {
-    const response = await nativeFetch(PRODUCT_TOKEN_URL, {
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    const response = await nativeFetch(preview?.productTokenUrl || PRODUCT_TOKEN_URL, {
       method: 'GET',
-      credentials: 'include',
+      credentials: preview ? 'same-origin' : 'include',
       cache: 'no-store',
-      headers: { Accept: 'application/json' },
+      headers: preview ? preview.headers({ Accept: 'application/json' }) : { Accept: 'application/json' },
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.accessToken) {
@@ -37,12 +42,14 @@
       throw error;
     }
     accessToken = data.accessToken;
-    expiresAtMs = Number(data.expiresAt || 0) * 1000;
+    expiresAtMs = preview ? preview.session()?.expires || 0 : Number(data.expiresAt || 0) * 1000;
     return accessToken;
   }
 
   async function getToken() {
-    const stillFresh = accessToken && (!expiresAtMs || expiresAtMs - Date.now() > 60_000);
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    const stillFresh = accessToken && (!preview || accessToken === preview.session()?.access) &&
+      (!expiresAtMs || expiresAtMs - Date.now() > 60_000);
     if (stillFresh) return accessToken;
     if (!pending) pending = refreshToken().finally(() => { pending = null; });
     return pending;
@@ -55,7 +62,7 @@
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     new Headers(init.headers || {}).forEach((value, key) => headers.set(key, value));
     headers.set('x-wwa-token', token);
-    return nativeFetch(input, { ...init, headers });
+    return nativeFetch(input, { ...init, headers, redirect: 'error' });
   };
 })();
 

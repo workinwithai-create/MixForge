@@ -39,8 +39,15 @@ function updateTransportUI(position = transportPosition()) {
     seek.max = String(Math.max(duration, 0.001));
     seek.value = String(safe);
   }
-  if ($('previewCurrent')) $('previewCurrent').textContent = transportTime(safe);
-  if ($('previewDuration')) $('previewDuration').textContent = transportTime(duration);
+  const shown = transportState.dragging && seek ? Number(seek.value) : safe;
+  transportState.onPosition?.(buffer, shown);
+  const time = transportTime(shown);
+  const total = transportTime(Math.round(duration));
+  const currentText = $('previewCurrent');
+  const durationText = $('previewDuration');
+  if (currentText && currentText.textContent !== time) currentText.textContent = time;
+  if (durationText && durationText.textContent !== total) durationText.textContent = total;
+  if (seek && seek.getAttribute('aria-valuetext') !== time) seek.setAttribute('aria-valuetext', time);
 }
 
 function stopTransport({ preservePosition = true, reset = false } = {}) {
@@ -66,6 +73,9 @@ async function startTransport(at = transportState.offset) {
   const buffer = transportBuffer();
   if (!buffer) return;
   const ctx = await ensureAudioContext();
+  if (!state.master || buffer !== transportBuffer() || $('previewBox').classList.contains('hidden')) return;
+  if (state.timelineSource) stopPreview();
+  $('mfNativePreview')?.pause();
   const duration = buffer.duration || 0;
   const offset = duration > 0 ? clamp(at, 0, Math.max(0, duration - 0.001)) : 0;
 
@@ -153,10 +163,12 @@ function installTransport() {
 
   const seek = $('previewSeek');
   seek.addEventListener('pointerdown', () => { transportState.dragging = true; });
-  seek.addEventListener('input', () => {
-    transportState.offset = Number(seek.value) || 0;
-    if ($('previewCurrent')) $('previewCurrent').textContent = transportTime(transportState.offset);
-  });
+  // Do not replace the playing offset until commit. The audio clock keeps
+  // advancing while the user drags, and a cancelled gesture may have no change.
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
+    seek.addEventListener(type, () => { transportState.dragging = false; });
+  }
+  seek.addEventListener('input', () => updateTransportUI(Number(seek.value)));
   const commitSeek = async () => {
     const target = Number(seek.value) || 0;
     transportState.dragging = false;
@@ -164,11 +176,10 @@ function installTransport() {
   };
   seek.addEventListener('change', commitSeek);
 
-  // Capture phase runs before the older app-master change listener. This keeps
-  // the exact position and playing state while switching A/B/C preview sources.
+  // Preserve the position and playing state when switching sources. Let the
+  // same event reach the iPhone player and any visible preview controls.
   document.addEventListener('change', async (event) => {
     if (!event.target.matches('input[name="preview"]')) return;
-    event.stopImmediatePropagation();
     const position = transportPosition();
     const wasPlaying = Boolean(state.source);
     stopTransport({ preservePosition: true });
@@ -179,9 +190,15 @@ function installTransport() {
   }, true);
 
   const observer = new MutationObserver(() => {
-    if (!preview.classList.contains('hidden')) updateTransportUI();
+    if (preview.classList.contains('hidden')) stopTransport();
+    else updateTransportUI();
   });
   observer.observe(preview, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(() => {
+    transportState.dragging = false;
+    stopTransport({ reset: true });
+    if (!state.master) preview.classList.add('hidden');
+  }).observe($('fileMeta'), { childList: true });
   updateTransportUI(0);
 }
 

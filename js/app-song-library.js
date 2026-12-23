@@ -40,7 +40,8 @@
   }
 
   async function refreshToken() {
-    const response = await fetch(TOKEN_URL, { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } });
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    const response = await fetch(preview?.productTokenUrl || TOKEN_URL, { credentials: preview ? 'same-origin' : 'include', cache: 'no-store', headers: preview ? preview.headers({ Accept: 'application/json' }) : { Accept: 'application/json' } });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.accessToken) {
       const error = new Error(response.status === 401
@@ -52,12 +53,14 @@
       throw error;
     }
     token = data.accessToken;
-    tokenExpiresAtMs = Number(data.expiresAt || 0) * 1000;
+    tokenExpiresAtMs = preview ? preview.session()?.expires || 0 : Number(data.expiresAt || 0) * 1000;
     return token;
   }
 
   async function getToken() {
-    if (token && (!tokenExpiresAtMs || tokenExpiresAtMs - Date.now() > 60_000)) return token;
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    if (token && (!preview || token === preview.session()?.access) &&
+        (!tokenExpiresAtMs || tokenExpiresAtMs - Date.now() > 60_000)) return token;
     if (!pending) pending = refreshToken().finally(() => { pending = null; });
     return pending;
   }
@@ -182,6 +185,7 @@
   //   - anywhere else (a *.vercel.app preview cannot hold the session) it goes to the live site.
   const LIVE_ORIGIN = 'https://mixforge.workinwithai.com';
   function signInUrl(loc = globalThis.location) {
+    if (loc === globalThis.location && globalThis.MixForgeConsolePreviewAuth) return globalThis.MixForgeConsolePreviewAuth.loginUrl(loc.href);
     let back = `${LIVE_ORIGIN}/`;
     try {
       const host = String(loc?.hostname || '').toLowerCase();
