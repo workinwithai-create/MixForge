@@ -8,6 +8,7 @@ const MF_HUB_ORIGIN = 'https://workinwithai.com';
 const MF_HUB_ENTITLEMENTS_URL = 'https://workinwithai.com/api/entitlements/me';
 const MF_HUB_CHECKOUT_URL = 'https://workinwithai.com/api/checkout';
 const MF_APP_ORIGIN = 'https://mixforge.workinwithai.com';
+const MF_CONSOLE_PREVIEW_ORIGIN = 'https://mix-forge-git-feature-mixforge-console-release-forge.vercel.app';
 const MF_LICENSE_KEY = 'mixforge-license-v1';
 // Hearing a master is free. Quick Master renders on the visitor's own device, so it costs nothing to run,
 // and nobody pays for a master they have not heard. The license is asked for when they want to take the
@@ -19,10 +20,12 @@ const MF_FETCH_TIMEOUT_MS = 4000;
 function mfFirstPartyReturn() {
   try {
     const host = String(globalThis.location?.hostname || '');
-    if (host === 'mixforge.workinwithai.com' || host.endsWith('.workinwithai.com')) {
+    const origin = String(globalThis.location?.origin || '');
+    if (origin === MF_CONSOLE_PREVIEW_ORIGIN) return origin + '/';
+    if (origin === 'https://' + host && host.endsWith('.workinwithai.com')) {
       return `${globalThis.location.origin}/`;
     }
-    if (host === 'mix-forge.vercel.app') {
+    if (origin === 'https://mix-forge.vercel.app') {
       return `${globalThis.location.origin}/`;
     }
   } catch (_) {}
@@ -30,11 +33,13 @@ function mfFirstPartyReturn() {
 }
 
 function mfHubLoginUrl(returnTo = mfFirstPartyReturn()) {
+  if (globalThis.MixForgeConsolePreviewAuth) return globalThis.MixForgeConsolePreviewAuth.loginUrl(globalThis.location.href);
   return `${MF_HUB_ORIGIN}/login?next=${encodeURIComponent(returnTo)}`;
 }
 
 function mfHubCheckoutLoginUrl(returnTo = mfFirstPartyReturn(), lookupKey = 'mix-monthly') {
   const key = lookupKey === 'forge-pass-monthly' ? 'forge-pass-monthly' : 'mix-monthly';
+  if (globalThis.MixForgeConsolePreviewAuth) return mfHubLoginUrl(returnTo);
   return `${MF_HUB_ORIGIN}/login?next=${encodeURIComponent(returnTo)}&checkout=${encodeURIComponent(key)}&buy=${encodeURIComponent(key)}`;
 }
 
@@ -144,10 +149,16 @@ const MixForgeHubClient = {
   features: { quickMaster: MF_FREE_MASTER_PREVIEW, forensicStems: false, export: false, stereoAudit: true },
   status: mfDefaultStatus('login'),
   studioStatus: null,
+  previewExpiryTimer: null,
+  previewRequestId: 0,
 
   applyStudioStatus(status) {
     if (!status || typeof status !== 'object') return this.status;
     const trusted = { ...mfDefaultStatus(status.reason || 'signed-in-unpaid'), ...status, studioSession: true };
+    if (globalThis.MixForgeConsolePreviewAuth) {
+      trusted.loginUrl = mfHubLoginUrl();
+      trusted.returnTo = mfFirstPartyReturn();
+    }
     trusted.signedIn = Boolean(trusted.signedIn || trusted.email || trusted.userId);
     trusted.entitled = Boolean(trusted.entitled || trusted.hasMix || trusted.hasBundle);
     if (['anonymous', 'checking', 'ungated-preview'].includes(trusted.reason)) {
@@ -168,7 +179,10 @@ const MixForgeHubClient = {
     if (!MF_PAID_FEATURES.has(name)) {
       return { ok: true, feature: name, reason: 'ok', redirectUrl: null };
     }
-    const status = this.status || mfDefaultStatus('login');
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    // Do not carry a previous paid status past the preview session's expiry.
+    const status = preview && !this.studioStatus && !preview.session()
+      ? mfDefaultStatus('login') : (this.status || mfDefaultStatus('login'));
     if (status.entitled || status.hasMix || status.hasBundle) {
       const reason = status.reason === 'ungated-preview' ? 'ok' : (status.reason || 'ok');
       return { ok: true, feature: name, reason, product: status.product };
@@ -184,6 +198,39 @@ const MixForgeHubClient = {
 
   async refresh() {
     const returnTo = mfFirstPartyReturn();
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    if (preview && !this.studioStatus) {
+      if (this.previewExpiryTimer != null) clearTimeout(this.previewExpiryTimer);
+      this.previewExpiryTimer = null;
+      const requestId = ++this.previewRequestId;
+      // On Vercel the Hub cookie is unavailable. Do not use a stale local
+      // license to override the account whose bearer was actually verified.
+      this.status = mfDefaultStatus('login');
+      this.features.quickMaster = MF_FREE_MASTER_PREVIEW;
+      this.features.forensicStems = false;
+      this.features.export = false;
+      this.render();
+      const session = preview.session();
+      if (!session) return this.status;
+      const response = await mfFetchJson(preview.entitlementsUrl, {
+        method: 'GET', credentials: 'same-origin', cache: 'no-store',
+        headers: preview.headers({ Accept: 'application/json' }),
+      }, 12000).catch(() => null);
+      // A login change or expiry during the request must not restore stale access.
+      if (requestId !== this.previewRequestId || preview.session()?.access !== session.access || this.studioStatus) return this.status;
+      if (response?.ok && response.payload?.signedIn) {
+        this.status = mfNormalizeHubMe(response.payload);
+      } else if (response?.status === 401 || (response?.ok && !response.payload?.signedIn)) {
+        preview.clear();
+      }
+      this.features.forensicStems = this.status.entitled;
+      this.features.export = this.status.entitled;
+      this.render();
+      if (preview.session()) {
+        this.previewExpiryTimer = setTimeout(() => void this.refresh(), Math.max(1, session.expires - Date.now()));
+      }
+      return this.status;
+    }
     if (!this.studioStatus) {
       this.status = mfDefaultStatus('login');
       this.features.quickMaster = MF_FREE_MASTER_PREVIEW;
@@ -232,19 +279,38 @@ const MixForgeHubClient = {
       ? 'forge-pass-monthly'
       : 'mix-monthly';
     const returnTo = mfFirstPartyReturn();
+    const preview = globalThis.MixForgeConsolePreviewAuth;
+    if (preview && !preview.session()) {
+      const loginUrl = mfHubLoginUrl(returnTo);
+      if (globalThis.location) globalThis.location.href = loginUrl;
+      return { ok: false, reason: 'login', loginUrl };
+    }
+    // This QA deployment verifies sign-in and existing ownership only. Never
+    // create a live Stripe checkout session while evaluating the preview.
+    if (preview?.checkoutDisabled) {
+      const detail = typeof document !== 'undefined' ? document.getElementById('licenseDetail') : null;
+      if (detail) detail.textContent = 'Checkout is disabled during sign-in QA. Existing memberships still work.';
+      return { ok: false, reason: 'preview-checkout-disabled' };
+    }
     try {
       const result = await mfFetchJson(MF_HUB_CHECKOUT_URL, {
         method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        credentials: preview ? 'omit' : 'include',
+        headers: preview ? preview.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }) : { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ lookupKey: key, returnTo }),
       }, 8000);
       if (result.status === 401) {
+        preview?.clear();
         const loginUrl = mfHubCheckoutLoginUrl(returnTo, key);
         if (globalThis.location) globalThis.location.href = loginUrl;
         return { ok: false, reason: 'login', loginUrl };
       }
       if (!result.ok || !result.payload?.url) {
+        if (preview) {
+          const detail = typeof document !== 'undefined' ? document.getElementById('licenseDetail') : null;
+          if (detail) detail.textContent = 'Could not open checkout. Please try again from this preview.';
+          return { ok: false, reason: result.payload?.error || 'checkout-failed' };
+        }
         const fallback = `${MF_HUB_ORIGIN}/get-mix-forge`;
         if (globalThis.location) globalThis.location.href = fallback;
         return { ok: false, reason: result.payload?.error || 'checkout-failed', fallback: true };
@@ -252,6 +318,7 @@ const MixForgeHubClient = {
       if (globalThis.location) globalThis.location.href = result.payload.url;
       return { ok: true, url: result.payload.url, alreadySubscribed: Boolean(result.payload.alreadySubscribed) };
     } catch (_) {
+      if (preview) return { ok: false, reason: 'checkout-unreachable' };
       if (globalThis.location) globalThis.location.href = `${MF_HUB_ORIGIN}/get-mix-forge`;
       return { ok: false, reason: 'checkout-unreachable', fallback: true };
     }
