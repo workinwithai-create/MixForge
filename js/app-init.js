@@ -153,7 +153,21 @@ function decodeAudioDataSafe(ctx, bytes, transfer = false) {
     const success = (decoded) => finish(resolve, decoded);
     const failure = (error) => finish(reject, error instanceof Error ? error : new Error('Unsupported or damaged audio file.'));
     try {
-      const maybePromise = ctx.decodeAudioData(transfer ? bytes : bytes.slice(0), success, failure);
+      // Warehouse PCM stems must retain their frame grid even when the speaker
+      // device uses a different rate. Chromium can lose the final frame during
+      // implicit resampling. Let the stem desk align mixed rates explicitly.
+      let decoder = ctx;
+      if (globalThis.MixForgeWarehouse && OfflineCtx && bytes.byteLength >= 44) {
+        const header = new DataView(bytes);
+        if (header.getUint32(0) === 0x52494646 && header.getUint32(8) === 0x57415645 &&
+            header.getUint32(12) === 0x666d7420 && header.getUint16(20, true) === 1) {
+          const nativeRate = header.getUint32(24, true);
+          if (nativeRate !== ctx.sampleRate && nativeRate >= 8000 && nativeRate <= 96000) {
+            decoder = new OfflineCtx(1, 1, nativeRate);
+          }
+        }
+      }
+      const maybePromise = decoder.decodeAudioData(transfer ? bytes : bytes.slice(0), success, failure);
       if (maybePromise && typeof maybePromise.then === 'function') maybePromise.then(success, failure);
     } catch (error) {
       failure(error);

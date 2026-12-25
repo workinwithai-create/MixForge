@@ -54,6 +54,7 @@ try {
   assert.equal(await frame.locator('#rebuildRows .rebuild-row').count(),2);
   await frame.evaluate(()=>$('rebuildUseBtn').click());
   await frame.waitForFunction(()=>state.original && state.libraryRebuild);
+  assert.deepEqual(await frame.evaluate(()=>[state.original.sampleRate,state.original.length]),[48000,48000]);
   const peaks=await frame.evaluate(()=>[0,1].map(c=>{
     const samples=state.original.getChannelData(c);
     let k=0;
