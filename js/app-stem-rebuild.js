@@ -566,6 +566,8 @@
 
   // Sum the stems at their levels and make that the loaded mix. Returns the even turn-down in dB.
   async function loadRebuilt() {
+    const studio = local?.studio;
+    const desk = parts;
     stopPreviewTogether();
     stopLeftover();
     say('Putting the stems together…');
@@ -576,7 +578,9 @@
     const used = parts.filter((p) => !p.muted).map((p) => ({ row: p, buffer: p.buffer, role: p.role, gainDb: p.gainDb, label: p.label }));
     const blob = await encodeWav(buffer, 24, (p) => say(`Preparing the mix… ${p}%`));
     const file = new File([blob], `${song ? (song.title || 'Song') : title()} - ${song ? 'rebuilt from stems' : 'mixed from stems'}.wav`, { type: 'audio/wav', lastModified: Date.now() });
+    if (desk !== parts || (studio && !studio.current())) throw new Error('The active song changed. Reopen its stems.');
     await loadFile(file);
+    if (desk !== parts || (studio && !studio.current())) throw new Error('The active song changed. Reopen its stems.');
     if (state.file !== file) throw new Error('MixForge could not open the mix of these stems.');
     // Later saves in this page go to this song, and Forensic Fix reuses these stems (see the wrapper below).
     if (song) state.librarySong = { id: song.id, title: song.title, sourceAssetId: null };
@@ -626,6 +630,7 @@
       },
     };
     state.libraryRebuild = run;
+    studio?.pin(file);
     return trimDb;
   }
 
@@ -929,17 +934,17 @@
   }
 
   // Your own stems from your DAW: read here, never uploaded. Each file is given a mix group from its name.
-  async function openLocal(fileList) {
+  async function openLocal(fileList, studio = null) {
     const files = [...(fileList || [])].filter((f) => f && f.size > 0);
     const { current } = startReading();
     attachPanel();
     resetDesk();
     song = null;
-    local = { title: core.commonTitle(files.map((f) => f.name)) };
+    local = { title: studio?.title || core.commonTitle(files.map((f) => f.name)), studio };
     heading.textContent = 'Mix your stems';
     intro.textContent = 'Your stems stay in this browser: nothing is uploaded and nothing is split. Check each one’s group, set levels, hear them together, then Mix and master.';
     panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    if (files.length < 2) {
+    if (files.length < 2 && !studio) {
       say('Choose at least two stem files. For one finished mix, use “Choose a mix” below instead.', 'error');
       return;
     }
@@ -960,6 +965,7 @@
         } catch (error) {
           throw new Error(`“${file.name}” could not be read as audio (${error.message || 'unsupported file'}).`);
         }
+        if (studio) buffer = studio.prepare(buffer, i, ctx);
         bytes += buffer.length * Math.min(2, buffer.numberOfChannels) * 4;
         if (bytes > MAX_DECODED_BYTES) {
           throw new Error('These stems add up to more audio than a browser tab can hold. Bounce them down to fewer stems (for example Vocals, Drums, Bass, Guitars, Keys) and try again.');
@@ -971,9 +977,11 @@
       for (const part of loaded) part.buffer = await resampleTo(part.buffer, rate);
       if (!current()) return;
       // Keep the groups together in the list: vocals, drums, bass, then everything else.
+      if (studio && !studio.current()) return;
       parts = loaded.sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role));
       const minutes = Math.max(...parts.map((p) => p.buffer.duration)) / 60;
       deskReady(`${parts.length} stems ready (${minutes.toFixed(1)} min). Check each one’s group, press Play together, then Mix and master.`);
+      return true;
     } catch (error) {
       if (!current()) return; // another set was chosen meanwhile: these files are no longer the ones being opened
       console.error('[MixForge] local stems failed', error);
@@ -1043,5 +1051,14 @@
   }
 
   if (fromLibrary) void open();
-  globalThis.MixForgeStemDesk = { openLocal };
+  globalThis.MixForgeStemDesk = { openLocal, hasParts: () => parts.length > 0,
+    closeStudio() {
+      if (!local?.studio) return;
+      startReading();
+      resetDesk();
+      local = null;
+      panel.remove();
+      attached = false;
+    }
+  };
 })();

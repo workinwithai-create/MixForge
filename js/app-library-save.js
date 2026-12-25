@@ -16,6 +16,8 @@
     // A song handed over from another room ("?song=<id>") keeps its id: the stems join that song.
     const handed = state.librarySong?.id || null;
     state.lastSeparation = { file, outputs: { ...(outputs || {}) }, stems: [...stems], at: Date.now(), songId: handed, handedOver: Boolean(handed), savedParts: [], savedSongId: null };
+    // A verified, linked Warehouse file can also retain the split in local song history.
+    globalThis.MixForgeWarehouse?.copyStems(file, stems, outputs);
     showSaveButton();
     return outputs;
   };
